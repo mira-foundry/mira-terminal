@@ -1,4 +1,5 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
+import { isVoiceKey, keyLabel, parseKey } from './voicekey'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Coffee, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
@@ -457,17 +458,27 @@ export function App() {
     window.addEventListener('online', on); window.addEventListener('offline', off)
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
-  // dictation : ⌘E starts and stops (or hold ⌘E while you speak, if so set)
+  // dictation : the shortcut (⌘E unless changed in Settings › Voice) starts and stops, or is held while you speak
+  // a release that comes while the microphone is still starting (the model loads) stops it as soon as it is on
+  const starting = useRef(false), stopWhenOn = useRef(false)
   const dictate = async (on: boolean) => {
-    if (on && !isRecording()) { const err = await startDictation(); if (err) { say(err); return } setVoice('listening'); return }
+    if (on && !isRecording() && !starting.current) {
+      starting.current = true; stopWhenOn.current = false
+      const err = await startDictation(); starting.current = false
+      if (err) { say(err); return }
+      setVoice('listening')
+      if (stopWhenOn.current) { stopWhenOn.current = false; void dictate(false) }
+      return
+    }
+    if (!on && starting.current) { stopWhenOn.current = true; return }
     if (!on && isRecording()) { setVoice('working'); const r = await stopDictation(); setVoice('off'); if (r.error) say(r.error); else if (r.text === '') say('Nothing heard') }
   }
   useEffect(() => { voiceEvent(voice) }, [voice])
   // the main process catches ⌘E (see before-input-event) and tells the page when it goes down and up
   // a ⌘E the main process did not catch still lands here
   useEffect(() => {
-    const down = (e: KeyboardEvent) => { const sc = shortcut(e); if (sc.plain && sc.key === 'e' && !e.repeat) { e.preventDefault(); if (st?.voiceMode === 'hold') void dictate(true); else void dictate(!isRecording()) } }
-    const up = (e: KeyboardEvent) => { if (st?.voiceMode === 'hold' && (e.key === 'e' || e.key === 'E' || e.key === 'Meta' || e.key === 'Control') && isRecording()) void dictate(false) }
+    const down = (e: KeyboardEvent) => { if (isVoiceKey(e, st?.voiceKey) && !e.repeat) { e.preventDefault(); if (st?.voiceMode === 'hold') void dictate(true); else void dictate(!isRecording()) } }
+    const up = (e: KeyboardEvent) => { const k = parseKey(st?.voiceKey); if (st?.voiceMode === 'hold' && (e.code === k.code || k.mods.has(e.key)) && (isRecording() || starting.current)) void dictate(false) }
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true)
     return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true) }
   })
@@ -479,7 +490,7 @@ export function App() {
   useEffect(() => { void window.mira.fullscreen().then(setFull); return window.mira.onMenu((a) => { if (a === 'fullscreen-on') setFull(true); if (a === 'fullscreen-off') setFull(false) }) }, [])
   useEffect(() => window.mira.onMenu((a) => {
     if (a === 'voice-down') { if (st?.voiceMode === 'hold') void dictate(true); else void dictate(!isRecording()) }
-    if (a === 'voice-up' && st?.voiceMode === 'hold' && isRecording()) void dictate(false)
+    if (a === 'voice-up' && st?.voiceMode === 'hold' && (isRecording() || starting.current)) void dictate(false)
   }))
 
   // an agent's turn ended : the tab keeps its last 3 exchanges ; the same message seen again (its turn read twice) is updated, not added
@@ -934,14 +945,14 @@ export function App() {
             ...(current ? [{ id: 'x-openin', group: 'Actions', label: `Open ${current.name} in ${st?.openIn ?? 'Finder'}`, icon: <FolderOpen size={ICON} />, run: () => void window.mira.openIn(current.path).then((r) => r && say(r)) }] : []),
             { id: 'x-files', group: 'Actions', label: st?.rightPanel === 'files' ? 'Hide files' : 'Show files', hint: kbd('⌘⇧E'), icon: <FileCode2 size={ICON} />, run: () => void window.mira.settings.set({ rightPanel: st?.rightPanel === 'files' ? 'off' : 'files' }) },
             { id: 'x-custom', group: 'Actions', label: 'Customize agents', hint: 'plugins, MCP, skills', icon: <Puzzle size={ICON} />, run: () => { setSettingsSection('customize'); setSettingsOpen(true) } },
-            { id: 'x-voice', group: 'Actions', label: 'Dictate', hint: kbd('⌘E'), icon: <Mic size={ICON} />, run: () => void dictate(true) },
+            { id: 'x-voice', group: 'Actions', label: 'Dictate', hint: keyLabel(st?.voiceKey), icon: <Mic size={ICON} />, run: () => void dictate(true) },
             { id: 'x-settings', group: 'Actions', label: 'Settings', hint: kbd('⌘,'), icon: <Gear size={ICON} />, run: () => setSettingsOpen(true) },
             { id: 'x-side', group: 'Actions', label: side ? 'Hide sidebar' : 'Show sidebar', hint: kbd('⌘B'), icon: <PanelLeft size={ICON} />, run: () => setSide((v) => !v) }
           ]} />
       )}
       {voice !== 'off' && !dictatesInBox() && (
         <div className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-line-strong bg-bg px-4 py-2 text-body text-text shadow-[var(--mira-shadow-float)]">
-          {voice === 'listening' ? <><i className="h-2 w-2 animate-pulse rounded-full bg-bad" />Listening<span className="text-text-3">{st?.voiceMode === 'hold' ? kbd('release ⌘E to stop') : kbd('⌘E to stop')}</span></> : <>Writing</>}
+          {voice === 'listening' ? <><i className="h-2 w-2 animate-pulse rounded-full bg-bad" />Listening<span className="text-text-3">{st?.voiceMode === 'hold' ? `release ${keyLabel(st?.voiceKey)} to stop` : `${keyLabel(st?.voiceKey)} to stop`}</span></> : <>Writing</>}
         </div>
       )}
       {toast && <div className="pointer-events-none fixed bottom-10 left-1/2 -translate-x-1/2 rounded-md border border-line-strong bg-bg px-3 py-1.5 text-body text-text shadow-[var(--mira-shadow-float)]">{toast}</div>}

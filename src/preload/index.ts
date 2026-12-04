@@ -18,7 +18,7 @@ export type Settings = {
   usageMeters: boolean; confirmPaste: boolean; lockYolo: boolean; hideEmail: boolean; gpu: boolean; protectSecrets: boolean; keepAwake: 'off' | 'agents' | 'always'
   defaultAgent: string; agentMode: 'default' | 'edits' | 'plan' | 'yolo'; blockWritesOutside: boolean; blockReadsOutside: boolean; askBeforeDelete: boolean
   proxyUrl: string; noProxy: string; http1: boolean
-  voiceModel: string; voiceLanguage: string; voiceMode: 'toggle' | 'hold'; voiceFillers: boolean; voiceVocabulary: string; voiceMic: string
+  voiceModel: string; voiceLanguage: string; voiceMode: 'toggle' | 'hold'; voiceKey: string; voiceFillers: boolean; voiceVocabulary: string; voiceMic: string
   restoreSession: boolean; resumeAgents: boolean; keepRecap: boolean; tabOrder: 'recent' | 'fixed'; openIn: 'Finder' | 'Visual Studio Code' | 'Cursor' | 'Zed' | 'Terminal' | 'iTerm'
   confirmCloseRunning: boolean; launchAtLogin: boolean; menuBarIcon: boolean; summonShortcut: 'off' | 'Alt+Space' | 'Control+`' | 'Command+Shift+Space'
   editorAutoSave: 'off' | 'delay' | 'focus'; editorFontSize: number; editorTabSize: number; editorWordWrap: boolean; editorMinimap: boolean; editorLineNumbers: boolean; editorWhitespace: boolean; showExplorer: boolean; rightPanel: 'off' | 'map' | 'files' | 'tasks'; rightWidth: number

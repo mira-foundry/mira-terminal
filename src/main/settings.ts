@@ -44,6 +44,8 @@ export const DEFAULTS = {
   // the language of the Mac by default (macOS's first preferred language) ; 'auto' lets the model guess
   voiceLanguage: 'system',
   voiceMode: 'toggle' as 'toggle' | 'hold',
+  // the dictation shortcut : modifiers and a key by its place ("Meta+KeyE"), or a modifier key alone ("AltRight")
+  voiceKey: process.platform === 'darwin' ? 'Meta+KeyE' : 'Control+Shift+KeyE',
   voiceFillers: true,
   voiceVocabulary: '',
   voiceMic: '',
@@ -173,6 +175,7 @@ function clean(raw: Record<string, unknown>): Settings {
     voiceModel: pick(raw.voiceModel, d.voiceModel, oneOf('parakeet-v3', 'whisper-turbo', 'whisper-small', 'whisper-base', 'whisper-tiny')),
     voiceLanguage: pick(raw.voiceLanguage, d.voiceLanguage, oneOf('system', 'auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'nl')),
     voiceMode: pick(raw.voiceMode, d.voiceMode, oneOf('toggle', 'hold')),
+    voiceKey: typeof raw.voiceKey === 'string' && /^((Control|Alt|Shift|Meta)\+){0,4}[A-Za-z0-9]{1,24}$/.test(raw.voiceKey) ? raw.voiceKey : d.voiceKey,
     voiceFillers: pick(raw.voiceFillers, d.voiceFillers, bool),
     voiceVocabulary: pick(raw.voiceVocabulary, d.voiceVocabulary, (x) => typeof x === 'string' && x.length < 4000),
     voiceMic: pick(raw.voiceMic, d.voiceMic, (x) => typeof x === 'string' && x.length < 300),

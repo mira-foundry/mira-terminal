@@ -10,6 +10,7 @@ import { SecondaryButton } from './ui'
 import { SideProjects, stClass, projectState, type SideTab } from './SideProjects'
 import type { Account, AgentInfo, ProjectInfo, Settings } from '../../preload'
 import { isMac, kbd } from './platform'
+import { DEFAULT_VOICE_KEY, keyLabel, keyOf } from './voicekey'
 
 type Section = { id: string; label: string; icon: ReactNode }
 const SECTIONS: Section[] = [
@@ -127,6 +128,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'voiceModel', section: 'voice', label: 'Voice model', words: 'dictation speech whisper parakeet download' },
   { id: 'voiceLanguage', section: 'voice', label: 'Language you speak', words: 'dictation french english' },
   { id: 'voiceMode', section: 'voice', label: 'Shortcut', words: 'dictation hold toggle cmd e' },
+  { id: 'voiceKey', section: 'voice', label: 'Dictation keys', words: 'dictation shortcut key change record hotkey' },
   { id: 'voiceMic', section: 'voice', label: 'Microphone', words: 'input audio' },
   { id: 'voiceFillers', section: 'voice', label: 'Remove hesitations', words: 'euh um uh' },
   { id: 'voiceVocabulary', section: 'voice', label: 'Vocabulary', words: 'words names corrections' },
@@ -654,6 +656,31 @@ function AdvancedSection({ s, set, flash, L }: { s: Settings; set: (p: Partial<S
   )
 }
 
+/* a shortcut picked by pressing it : modifiers and a key, or a modifier key pressed and let go alone ; Esc cancels */
+function KeyRecorder({ value, set }: { value: string; set: (v: string) => void }) {
+  const [rec, setRec] = useState(false)
+  useEffect(() => {
+    if (!rec) return
+    let lone = ''
+    const down = (e: KeyboardEvent) => {
+      e.preventDefault(); e.stopPropagation()
+      if (e.key === 'Escape') { setRec(false); return }
+      const k = keyOf(e)
+      if (k) { set(k); setRec(false) } else lone = /^(Meta|Alt|Control|Shift)(Left|Right)$/.test(e.code) && !lone ? e.code : 'many'
+    }
+    const up = (e: KeyboardEvent) => { e.preventDefault(); if (lone && lone !== 'many' && e.code === lone) { set(lone); setRec(false) } lone = '' }
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true)
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true) }
+  }, [rec])
+  return (
+    <span className="flex items-center gap-2">
+      <kbd className={`flex h-7 min-w-16 items-center justify-center rounded-sm border px-2.5 font-mono text-body ${rec ? 'border-accent-line text-text-3' : 'border-line-strong text-text'}`}>{rec ? 'Press the keys…' : keyLabel(value)}</kbd>
+      <SecondaryButton onClick={() => setRec((r) => !r)}>{rec ? 'Cancel' : 'Change'}</SecondaryButton>
+      {value !== DEFAULT_VOICE_KEY && !rec && <button onClick={() => set(DEFAULT_VOICE_KEY)} className="text-meta text-text-3 hover:text-text">Reset</button>}
+    </span>
+  )
+}
+
 function Choice({ value, options, set, danger }: { value: string; options: [string, string][]; set: (v: string) => void; danger?: string }) {
   const [ask, setAsk] = useState(false)
   return (
@@ -820,7 +847,7 @@ function VoiceSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<t
   useEffect(() => { void navigator.mediaDevices?.enumerateDevices().then((d) => setMics(d.filter((x) => x.kind === 'audioinput'))) }, [])
   return (
     <>
-      <p className="mt-2 text-body text-text-2">Speak instead of typing, in any terminal or file. Press {kbd('⌘E')} to start and stop. It runs on this computer: your voice never leaves it.</p>
+      <p className="mt-2 text-body text-text-2">Speak instead of typing, in any terminal or file. Press {keyLabel(s.voiceKey)} to start and stop. It runs on this computer: your voice never leaves it.</p>
       <Card title="Voice model" hint="Downloaded once from the sherpa-onnx project on GitHub. Free and open source." id="voiceModel" flash={flash}>
         {(() => {
           const cur = models.find((m) => m.id === s.voiceModel) ?? models[0]
@@ -851,7 +878,8 @@ function VoiceSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<t
         {err && <div className="pb-3 text-meta text-bad">{err}</div>}
       </Card>
       <Card title="Dictation">
-        {L('voiceMode', 'Shortcut', kbd('Press ⌘E to start then stop, or hold ⌘E while you speak.'), <Choice value={s.voiceMode} options={[['toggle', 'Press to start and stop'], ['hold', 'Hold while speaking']]} set={(v) => set({ voiceMode: v as Settings['voiceMode'] })} />)}
+        {L('voiceKey', 'Keys', 'The keys that start dictation: modifiers and a key, or a modifier key alone, like Right ⌥, to hold while you speak.', <KeyRecorder value={s.voiceKey} set={(v) => set({ voiceKey: v })} />)}
+        {L('voiceMode', 'Shortcut', `Press ${keyLabel(s.voiceKey)} to start then stop, or hold ${keyLabel(s.voiceKey)} while you speak.`, <Choice value={s.voiceMode} options={[['toggle', 'Press to start and stop'], ['hold', 'Hold while speaking']]} set={(v) => set({ voiceMode: v as Settings['voiceMode'] })} />)}
         {L('voiceLanguage', 'Language you speak', 'Mac follows the language of your Mac. Auto lets Whisper guess, less reliably on short phrases. Parakeet finds it by itself.', <Choice value={s.voiceLanguage} options={[['system', 'Mac'], ['auto', 'Auto'], ['en', 'English'], ['fr', 'French'], ['es', 'Spanish'], ['de', 'German'], ['it', 'Italian']]} set={(v) => set({ voiceLanguage: v })} />)}
         {L('voiceMic', 'Microphone', undefined, (
           <Dropdown value={s.voiceMic} onChange={(v) => set({ voiceMic: v })}

@@ -81,11 +81,14 @@ export function createWindow(): BrowserWindow {
     // the shortcut keys : ⌘ on macOS ; Ctrl+Shift elsewhere (Ctrl alone belongs to the shell), and ⌘⇧ becomes Ctrl+Alt
     const altGr = !isMac && (input.modifiers ?? []).some((m) => m.toLowerCase() === 'altgraph')
     const mod = !altGr && (isMac ? input.meta && !input.control : input.control && !input.meta)
-    const plain = mod && (isMac ? !input.shift && !input.alt : input.shift && !input.alt)
     const shifted = mod && (isMac ? input.shift && !input.alt : input.alt && !input.shift)
     if (input.type === 'keyDown' && shifted && (input.key.toLowerCase() === 'n' || input.code === 'KeyN')) { e.preventDefault(); if (!input.isAutoRepeat) createWindow(); return }
-    const isE = input.key.toLowerCase() === 'e' || input.code === 'KeyE'
-    if (input.type === 'keyDown' && isE && plain) {
+    // the dictation shortcut, as set in Settings › Voice : modifiers and a key by its place, or a modifier key alone
+    const vk = getSettings().voiceKey.split('+'), vcode = vk.pop() || 'KeyE', vmods = new Set(vk)
+    const alone = /^(Meta|Alt|Control|Shift)(Left|Right)$/.test(vcode) && vmods.size === 0
+    const isKey = input.code === vcode
+    const modsMatch = input.meta === vmods.has('Meta') && input.control === vmods.has('Control') && input.alt === vmods.has('Alt') && input.shift === vmods.has('Shift')
+    if (input.type === 'keyDown' && isKey && (alone || modsMatch)) {
       e.preventDefault()
       if (input.isAutoRepeat) return
       dictating = true
@@ -93,7 +96,8 @@ export function createWindow(): BrowserWindow {
         if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') await systemPreferences.askForMediaAccess('microphone')
         win.webContents.send('app:menu', 'voice-down')
       })()
-    } else if (input.type === 'keyUp' && dictating && (isE || input.key === 'Meta')) {
+    } else if (input.type === 'keyUp' && dictating && (isKey || [...vmods].includes(input.key))) {
+      // released : the key, or one of its modifiers (macOS does not report a letter let go while ⌘ is down)
       dictating = false
       win.webContents.send('app:menu', 'voice-up')
     }

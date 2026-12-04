@@ -5,7 +5,9 @@
    Files, screenshots and dictation are typed into the agent's input like a paste. */
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, LoaderCircle, Mic, Paperclip, Plus, ScanLine, Square, SquareTerminal } from 'lucide-react'
-import { isMac, kbd } from './platform'
+import { isMac } from './platform'
+import { useSettings } from './settings'
+import { keyLabel } from './voicekey'
 
 export type Span = { text: string; dim: boolean; tone?: 'warn' | 'bad' | 'ok' | 'accent' }
 export type InputView = { lines: Span[][]; caret: { line: number; col: number } | null; footer: Span[][] }
@@ -65,6 +67,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   focusTerm: () => void; cwd?: string; voice: 'off' | 'listening' | 'working'; onRaw: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  const voiceKey = keyLabel(useSettings()?.voiceKey)
   const [over, setOver] = useState(false)
   // while you dictate : the words heard so far, in grey after what is typed ; gone when the final text is written
   const [heard, setHeard] = useState('')
@@ -187,9 +190,9 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   )
   const dictate = () => { focusTerm(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac })) }
   const mic = voice === 'listening'
-    ? <button onClick={dictate} title={kbd('Stop and write (⌘E)')} className="flex h-7 shrink-0 items-center gap-2 rounded-full bg-bad/15 px-2.5 text-meta text-bad hover:bg-bad/25"><span className="relative grid h-2.5 w-2.5 place-items-center"><span className="absolute h-full w-full animate-ping rounded-full bg-bad/60" /><Square size={9} fill="currentColor" /></span>Listening</button>
+    ? <button onClick={dictate} title={`Stop and write (${voiceKey})`} className="flex h-7 shrink-0 items-center gap-2 rounded-full bg-bad/15 px-2.5 text-meta text-bad hover:bg-bad/25"><span className="relative grid h-2.5 w-2.5 place-items-center"><span className="absolute h-full w-full animate-ping rounded-full bg-bad/60" /><Square size={9} fill="currentColor" /></span>Listening</button>
     : voice === 'working' ? <span title="Writing what you said" className="grid h-7 w-7 shrink-0 place-items-center text-text-2"><LoaderCircle size={15} className="animate-spin" /></span>
-    : <button onClick={dictate} title={kbd('Dictate (⌘E)')} className={btn}><Mic size={15} strokeWidth={1.75} /></button>
+    : <button onClick={dictate} title={`Dictate (${voiceKey})`} className={btn}><Mic size={15} strokeWidth={1.75} /></button>
   const raw = <button onClick={onRaw} title="Show the plain terminal" className={btn}><SquareTerminal size={15} strokeWidth={1.75} /></button>
   const send = (
     <button onClick={() => { keys('\r'); focusTerm() }} disabled={!ready} title="Send (↵)"
