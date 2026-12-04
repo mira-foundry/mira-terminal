@@ -351,6 +351,15 @@ export function App() {
     setReviewsBy(Object.fromEntries(out)); setReviewsLoading(false)
   }, [])
   useEffect(() => { if (!projects.length) return; void loadReviews(projects); const t = setInterval(() => void loadReviews(projects), 5 * 60_000); return () => clearInterval(t) }, [projKey])
+  // the Reviews page open : read again at once, then every minute, and when Mira comes back to the front (a pull request merged meanwhile goes away)
+  useEffect(() => {
+    if (page !== 'reviews' || !projects.length) return
+    void loadReviews(projects)
+    const t = setInterval(() => void loadReviews(projects), 60_000)
+    const back = () => void loadReviews(projects)
+    window.addEventListener('focus', back)
+    return () => { clearInterval(t); window.removeEventListener('focus', back) }
+  }, [page, projKey])
   const openCount = (pid: string) => (tasksBy[pid] ?? []).filter(isOpen).length
   const prCount = (pid: string) => (reviewsBy[pid]?.state === 'ok' ? reviewsBy[pid].pulls.length : 0)
   const todoTotal = projects.reduce((n, p) => n + openCount(p.id), 0)
