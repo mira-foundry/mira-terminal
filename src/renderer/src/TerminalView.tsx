@@ -5,7 +5,7 @@ import { terminalTheme, WEIGHTS } from './appearance'
 import { setDictationTarget } from './dictation'
 import { exchange, keepScreen, type Exchange } from './peek'
 import { Composer, refOf, statusOf, type InputView, type Status, type Span } from './Composer'
-import { ChevronDown, ChevronRight, MessageSquare, X } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -29,7 +29,7 @@ const fontOf = (f?: string) => {
 }
 
 type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
-  /* the last exchanges of this tab's previous session, shown on top when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
+  /* the last exchanges of this tab's previous session, written in the terminal when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
   /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void
   /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void }
 // the mode the agent's footer shows, as Mira's settings name it
@@ -42,6 +42,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   const [ring, setRing] = useState(false)
   const labelRef = useRef(label)
   const activeRef = useRef(active)
+  const previousRef = useRef(previous)
+  const onPreviousCloseRef = useRef(onPreviousClose)
+  onPreviousCloseRef.current = onPreviousClose
   activeRef.current = active
   labelRef.current = label
   // the agent's input box is back and nothing says it works : its turn is over, even without its "done" (an interrupted turn sends none)
@@ -114,6 +117,15 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
        the main process sends web links to the browser and nothing else. */
     term.options.linkHandler = { activate: (_e, uri) => { if (/^https?:\/\//i.test(uri)) window.open(uri) } }
     term.open(el)
+    /* the last exchanges of this tab's previous session, written in the terminal itself above the new session, as they
+       were on screen : your message, then the agent's answer. Claude Code reopens its own conversation (--resume), so it
+       shows them already. */
+    const prev = previousRef.current
+    if (prev?.length && agent !== 'claude') {
+      const nl = (t: string) => t.replace(/\r?\n/g, '\r\n')
+      term.write('\x1b[2m── Previous session ──\x1b[0m\r\n\r\n' + prev.map((x) => `\x1b[1m> ${nl(x.q)}\x1b[0m\r\n\r\n${nl(x.a)}\r\n\r\n`).join('') + '\x1b[2m── New session ──\x1b[0m\r\n\r\n')
+    }
+    if (prev?.length) onPreviousCloseRef.current?.()
     // drawn by the graphics card ; if it is lost or refused, the plain drawing comes back by itself
     try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl) } catch { /* no WebGL : plain drawing */ }
     // Windows and Linux : Ctrl+Shift+C copies, Ctrl+Shift+V pastes (Ctrl+C stays the shell's interrupt) ; macOS uses ⌘
@@ -351,7 +363,6 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   const lines = ask ? ask.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/).length : 0
   return (
     <div ref={wrap} {...dropFiles} className="absolute inset-0 flex flex-col overflow-hidden" style={{ visibility: active ? 'visible' : 'hidden', background: terminalTheme(st).background }}>
-      {previous && previous.length > 0 && <PreviousSession items={previous} onClose={() => onPreviousClose?.()} />}
       {/* isolate : the terminal runs on under the message box, and xterm's own layers (z-index 5 and up) would otherwise
           cover the box and take its clicks */}
       <div className="relative isolate min-h-0 flex-1">
@@ -380,20 +391,3 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   )
 }
 
-/* the last exchanges of the tab's previous session, above the new one : yours, then the agent's answer ; closed with its × */
-function PreviousSession({ items, onClose }: { items: Exchange[]; onClose: () => void }) {
-  const [open, setOpen] = useState(true)
-  return (
-    <div className="flex max-h-[45%] shrink-0 flex-col border-b border-line bg-surface-1">
-      <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-meta text-text-2">
-        <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 hover:text-text">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Previous session · last {items.length === 1 ? 'exchange' : `${items.length} exchanges`}</button>
-        <button onClick={onClose} title="Hide" className="ml-auto grid h-6 w-6 place-items-center rounded-xs hover:bg-surface-3 hover:text-text"><X size={13} /></button>
-      </div>
-      {open && <div className="min-h-0 overflow-y-auto px-3 pb-3">{items.map((x, i) => (
-        <div key={i} className="mt-2 first:mt-0">
-          <div className="text-body font-medium whitespace-pre-wrap text-text">{x.q}</div>
-          <div className="mt-1 text-body whitespace-pre-wrap text-text-2">{x.a}</div>
-        </div>))}</div>}
-    </div>
-  )
-}
