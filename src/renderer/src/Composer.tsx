@@ -112,7 +112,8 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   const onKey = (e: React.KeyboardEvent) => {
     if ((isMac ? e.metaKey : e.ctrlKey) && (e.key === 'c' || e.key === 'C')) return   // the browser copies the selection
     if ((isMac ? e.metaKey : e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAll(); return }
-    const seq = SEQ[e.key] ?? (e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : null)
+    // Shift+Tab is its own key for the agents (Claude Code cycles its modes with it) : not a plain Tab
+    const seq = e.key === 'Tab' && e.shiftKey ? '\x1b[Z' : SEQ[e.key] ?? (e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : null)
     window.getSelection()?.removeAllRanges(); focusTerm()
     if (seq) { e.preventDefault(); keys(seq) }
   }
