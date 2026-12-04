@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Coffee, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
+import { exchange, type Exchange } from './peek'
 import { NoteView } from './NoteView'
 import { EditorView } from './EditorView'
 import { Explorer } from './Explorer'
@@ -28,7 +29,9 @@ import { isMac, kbd, shortcut } from './platform'
 
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
-type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean }
+type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+  /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
+  recap?: Exchange[]; prev?: Exchange[] }
 // where a dragged tab will land : a side of a pane, a side of the whole screen, or into a pane's tabs
 // what is kept between launches : tabs, panes, the open project
 type Saved = { current?: string; tabs: TermTab[]; layouts: Record<string, L.Layout> }
@@ -118,6 +121,9 @@ export function App() {
         const known = new Set(sorted.map((p) => p.id))
         const kept = saved.tabs.filter((t) => !t.projectId || known.has(t.projectId))
         const back = await Promise.all(kept.map(async (t) => {
+          // the last exchanges of its previous session come back on top of it (not for a plain terminal)
+          if (!s.keepRecap) t = { ...t, recap: undefined }
+          t = { ...t, prev: t.recap?.length ? t.recap : undefined }
           if (!t.agent) return { ...t, run: undefined }
           const root = sorted.find((p) => p.id === t.projectId)?.path
           // a Claude tab continues its own conversation ; without one (older tabs) or when off, it starts a new one
@@ -470,11 +476,24 @@ export function App() {
     if (a === 'voice-up' && st?.voiceMode === 'hold' && isRecording()) void dictate(false)
   }))
 
+  // an agent's turn ended : the tab keeps its last 3 exchanges ; the same message seen again (its turn read twice) is updated, not added
+  const addTurn = (key: number, x: Exchange) => {
+    if (st?.keepRecap === false) return
+    setTabs((l) => l.map((t) => {
+      if (t.key !== key) return t
+      const r = t.recap ?? []
+      const last = r[r.length - 1]
+      if (last && last.q === x.q && last.a === x.a) return t
+      const next = last && last.q === x.q ? [...r.slice(0, -1), x] : [...r, x]
+      return { ...t, recap: next.slice(-3) }
+    }))
+  }
   // agents say when they work, wait for you or finish (their hooks, see agentevents.ts) : the tab shows it, a notification tells you
   useEffect(() => window.mira.onAgentEvent((pty, kind) => {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return
     const t = tabs.find((x) => x.key === key)
+    if (kind === 'done') { const ex = exchange(pty); if (ex) addTurn(key, ex) }
     setTabs((x) => x.map((y) => (y.key === key ? { ...y, status: kind, seen: kind === 'working' || (key === active && document.hasFocus()), since: kind === 'working' ? (y.status === 'working' && y.since ? y.since : Date.now()) : y.since } : y)))
     // an agent working on a task finished its turn : the task waits for your review
     const tt = tabs.find((y) => y.key === key)
@@ -511,7 +530,7 @@ export function App() {
   // the session is saved a second after any change, once the last one has been restored
   useEffect(() => {
     if (!restored.current) return
-    const t = setTimeout(() => void window.mira.session.save({ current: current?.id, tabs: tabs.filter((t) => !t.done).map(({ run: _r, ...t }) => t), layouts } satisfies Saved), 1000)
+    const t = setTimeout(() => void window.mira.session.save({ current: current?.id, tabs: tabs.filter((t) => !t.done).map(({ run: _r, prev: _p, ...t }) => (st?.keepRecap === false ? { ...t, recap: undefined } : t)), layouts } satisfies Saved), 1000)
     return () => clearTimeout(t)
   }, [tabs, layouts, current?.id])
   // recently used tabs, for ⌃Tab
@@ -764,8 +783,10 @@ export function App() {
             return (
               <div key={t.key} className="absolute overflow-hidden" onMouseDownCapture={() => p && setLay((l) => ({ ...l, focus: p.id }))}
                 style={r ? { ...css(r, stripH(r)), opacity: panes.length > 1 && p?.id !== lay.focus ? 'calc(1 - var(--mira-inactive-dim, 0))' : undefined } : { inset: 0, visibility: 'hidden', pointerEvents: 'none' }}>
-                {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)} />
-                  : <TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }} />}
+                {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
+                      onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
+                  : <TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                      previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined} />}
               </div>
             )
           })}
@@ -1001,11 +1022,12 @@ function Nav({ side, onSide, back, fwd, go }: { side: boolean; onSide: () => voi
 }
 
 /* a part of the map in its own tab : just its terminal or agent ; the tab itself says the project and the part */
-function BlockPane({ tab, project, active, focus, onPty, onExit }: { tab: TermTab; project: ProjectInfo | null; active: boolean; focus: boolean; onPty: (id: string) => void; onExit: () => void }) {
+function BlockPane({ tab, project, active, focus, onPty, onExit, onPreviousClose, onTurn }: { tab: TermTab; project: ProjectInfo | null; active: boolean; focus: boolean; onPty: (id: string) => void; onExit: () => void; onPreviousClose: () => void; onTurn: (x: Exchange) => void }) {
   const b = tab.block!
   return (
     <div className="absolute inset-0" style={{ visibility: active ? 'visible' : 'hidden' }}>
-      <TerminalView composer={tab.agent || tab.live ? { agent: (tab.agent || tab.live)!, placeholder: `Message ${AGENT_NAME[(tab.agent || tab.live)!] ?? 'the agent'}` } : undefined} cwd={tab.cwd} run={tab.run} agent={tab.agent} label={`${b.label}  ${project?.name ?? ''}`} active={active} focus={focus} onPty={onPty} onExit={onExit} />
+      <TerminalView composer={tab.agent || tab.live ? { agent: (tab.agent || tab.live)!, placeholder: `Message ${AGENT_NAME[(tab.agent || tab.live)!] ?? 'the agent'}` } : undefined} cwd={tab.cwd} run={tab.run} agent={tab.agent} label={`${b.label}  ${project?.name ?? ''}`} active={active} focus={focus} onPty={onPty} onExit={onExit}
+        previous={tab.prev} onPreviousClose={onPreviousClose} onTurn={(x) => (tab.agent || tab.live) && onTurn(x)} />
     </div>
   )
 }

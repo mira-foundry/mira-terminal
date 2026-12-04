@@ -54,6 +54,8 @@ export const DEFAULTS = {
   // general
   restoreSession: true,
   resumeAgents: true,
+  // each agent tab keeps its last 3 exchanges, shown on top when Mira reopens it
+  keepRecap: true,
   tabOrder: 'recent' as 'recent' | 'fixed',
   openIn: 'Finder' as 'Finder' | 'Visual Studio Code' | 'Cursor' | 'Zed' | 'Terminal' | 'iTerm',
   confirmCloseRunning: true,
@@ -179,6 +181,7 @@ function clean(raw: Record<string, unknown>): Settings {
     http1: pick(raw.http1, d.http1, bool),
     restoreSession: pick(raw.restoreSession, d.restoreSession, bool),
     resumeAgents: pick(raw.resumeAgents, d.resumeAgents, bool),
+    keepRecap: pick(raw.keepRecap, d.keepRecap, bool),
     tabOrder: pick(raw.tabOrder, d.tabOrder, oneOf('recent', 'fixed')),
     openIn: pick(raw.openIn, d.openIn, oneOf('Finder', 'Visual Studio Code', 'Cursor', 'Zed', 'Terminal', 'iTerm')),
     confirmCloseRunning: pick(raw.confirmCloseRunning, d.confirmCloseRunning, bool),

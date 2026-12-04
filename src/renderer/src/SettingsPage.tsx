@@ -32,6 +32,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'startPage', section: 'general', label: 'On launch', words: 'start open last project welcome' },
   { id: 'restoreSession', section: 'general', label: 'Reopen tabs and panes', words: 'restore session windows startup' },
   { id: 'resumeAgents', section: 'general', label: 'Continue interrupted agents', words: 'resume restart continue' },
+  { id: 'keepRecap', section: 'general', label: 'Show the last exchanges on reopening', words: 'history previous session messages answers recap' },
   { id: 'launchAtLogin', section: 'general', label: 'Open Mira at login', words: 'startup boot' },
   { id: 'tabOrder', section: 'general', label: kbd('Tab order for ⌃Tab'), words: 'ctrl tab recent switch' },
   { id: 'openIn', section: 'general', label: 'Open projects in', words: 'vs code cursor zed finder editor' },
@@ -237,6 +238,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 {L('startPage', 'On launch', undefined, <Choice value={s.startPage} options={[['last', 'Open the last project'], ['welcome', 'Show the welcome page']]} set={(v) => set({ startPage: v as Settings['startPage'] })} />)}
                 {L('restoreSession', 'Reopen tabs and panes', 'Your projects come back as you left them: tabs, splits, notes.', <Toggle on={s.restoreSession} set={(v) => set({ restoreSession: v })} />)}
                 {L('resumeAgents', 'Continue interrupted agents', 'Reopened Claude Code tabs continue their own conversation. Other agents start a new one.', <Toggle on={s.resumeAgents} set={(v) => set({ resumeAgents: v })} />)}
+                {L('keepRecap', 'Show the last exchanges on reopening', 'Each agent tab keeps your last 3 messages and its answers, and shows them on top when Mira opens it again. Kept on this computer only.', <Toggle on={s.keepRecap} set={(v) => set({ keepRecap: v })} />)}
                 {L('launchAtLogin', 'Open Mira at login', 'Works in the installed app.', <Toggle on={s.launchAtLogin} set={(v) => set({ launchAtLogin: v })} />)}
               </Card>
               <Card title="Tabs">

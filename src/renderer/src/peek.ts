@@ -46,3 +46,36 @@ export function peek(pty?: string): Peek | null {
   const text = said.join(' ').replace(/\s+/g, ' ').trim()
   return text ? { text: text.length > 220 ? text.slice(0, 220).trimEnd() + '…' : text, questions: 0 } : null
 }
+
+/* Your last message and the agent's answer to it, read from its screen when its turn ends : the tab keeps the last three,
+   shown again when Mira reopens it. The same for every agent : only what is on screen is read. */
+export type Exchange = { q: string; a: string }
+export function exchange(pty?: string): Exchange | null {
+  const term = pty ? screens.get(pty) : undefined
+  if (!term) return null
+  const b = term.buffer.active
+  const from = Math.max(0, b.baseY + term.rows - 400), to = b.baseY + term.rows
+  const raw: string[] = []
+  for (let i = from; i < to; i++) raw.push(b.getLine(i)?.translateToString(true) ?? '')
+  // the input box and what is under it are left out, as for the card
+  let end = raw.length; while (end > 0 && !raw[end - 1].trim()) end--
+  let cut = end
+  for (let i = end - 1; i >= Math.max(0, end - 8); i--) if (/^(❯|›|>)(\s+(?!\d+\.)|$)/.test(raw[i].trimStart())) { cut = i; break }
+  const lines = raw.slice(0, cut).map((l) => l.replace(/^[\s│┃]+|[\s│┃]+$/g, '')).filter((l) => !RULE.test(l) || !l)
+  // your message : the last line that starts with the prompt mark, and the lines of it that follow
+  let ask = -1
+  for (let i = lines.length - 1; i >= 0; i--) if (/^(❯|›|>)\s+\S/.test(lines[i]) && !/^(❯|›|>)\s*\d+\.\s/.test(lines[i])) { ask = i; break }
+  if (ask < 0) return null
+  let k = ask + 1
+  const q = [lines[ask].replace(/^(❯|›|>)\s+/, '')]
+  while (k < lines.length && lines[k] && !SAYS.test(lines[k]) && !SPIN.test(lines[k]) && !FOOT.test(lines[k])) q.push(lines[k++])
+  // its answer : the agent's last block of text, without its tool calls, their results and its timing lines
+  const after = lines.slice(k).filter((l) => !SPIN.test(l) && !TOOL.test(l) && !/^\s*⎿/.test(l) && !FOOT.test(l))
+  let at = -1
+  for (let i = after.length - 1; i >= 0; i--) if (SAYS.test(after[i])) { at = i; break }
+  if (at < 0) return null
+  const a = after.slice(at).map((l) => l.replace(SAYS, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  const text = q.join(' ').replace(/\s+/g, ' ').trim()
+  if (!text || !a) return null
+  return { q: text.slice(0, 600), a: a.length > 1500 ? a.slice(0, 1500).trimEnd() + '…' : a }
+}

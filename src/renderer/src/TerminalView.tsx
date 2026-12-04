@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { settingsNow, useSettings } from './settings'
 import { terminalTheme, WEIGHTS } from './appearance'
 import { setDictationTarget } from './dictation'
-import { keepScreen } from './peek'
+import { exchange, keepScreen, type Exchange } from './peek'
 import { Composer, refOf, statusOf, type InputView, type Status, type Span } from './Composer'
-import { MessageSquare } from 'lucide-react'
+import { ChevronDown, ChevronRight, MessageSquare, X } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -28,9 +28,11 @@ const fontOf = (f?: string) => {
   return f ? `"${f}", ${base}` : base
 }
 
-type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void }
+type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
+  /* the last exchanges of this tab's previous session, shown on top when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
+  /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void }
 
-export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, previous, onPreviousClose, onTurn }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
@@ -40,6 +42,8 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   // the agent's input box is back and nothing says it works : its turn is over, even without its "done" (an interrupted turn sends none)
   const onIdleRef = useRef(onIdle)
   onIdleRef.current = onIdle
+  const onTurnRef = useRef(onTurn)
+  onTurnRef.current = onTurn
   const idleOnScreen = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | 0>(0)
   const [ask, setAsk] = useState<string | null>(null)
@@ -182,7 +186,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
           let working = false
           for (let r = 0; r < rows && !working; r++) if (/esc to interrupt/i.test(line(r))) working = true
           idleOnScreen.current = start >= 0 && !working
-          if (idleOnScreen.current && !idleTimer.current) idleTimer.current = setTimeout(() => { idleTimer.current = 0; if (idleOnScreen.current) onIdleRef.current?.() }, 3000)
+          if (idleOnScreen.current && !idleTimer.current) idleTimer.current = setTimeout(() => { idleTimer.current = 0; if (idleOnScreen.current) { onIdleRef.current?.(); const x = exchange(api.current?.id); if (x) onTurnRef.current?.(x) } }, 3000)
         }
         // the agent redraws its box in several steps (a paste, an image) : a box missing for an instant stays shown,
         // it is only taken away when still missing a moment later (else the input jumps and comes back)
@@ -328,6 +332,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   const lines = ask ? ask.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/).length : 0
   return (
     <div ref={wrap} {...dropFiles} className="absolute inset-0 flex flex-col overflow-hidden" style={{ visibility: active ? 'visible' : 'hidden', background: terminalTheme(st).background }}>
+      {previous && previous.length > 0 && <PreviousSession items={previous} onClose={() => onPreviousClose?.()} />}
       <div className="relative min-h-0 flex-1">
       <div className="absolute inset-x-0 top-0" onMouseMove={() => typing && setTyping(false)} style={{ bottom: front ? -under : 0, cursor: typing ? 'none' : undefined, background: terminalTheme(st).background, padding: `${st?.padY ?? 10}px ${st?.padX ?? 14}px 0` }}>
         <div ref={host} className="relative h-full w-full" />
@@ -350,6 +355,24 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/* the last exchanges of the tab's previous session, above the new one : yours, then the agent's answer ; closed with its × */
+function PreviousSession({ items, onClose }: { items: Exchange[]; onClose: () => void }) {
+  const [open, setOpen] = useState(true)
+  return (
+    <div className="flex max-h-[45%] shrink-0 flex-col border-b border-line bg-surface-1">
+      <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-meta text-text-2">
+        <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 hover:text-text">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}Previous session · last {items.length === 1 ? 'exchange' : `${items.length} exchanges`}</button>
+        <button onClick={onClose} title="Hide" className="ml-auto grid h-6 w-6 place-items-center rounded-xs hover:bg-surface-3 hover:text-text"><X size={13} /></button>
+      </div>
+      {open && <div className="min-h-0 overflow-y-auto px-3 pb-3">{items.map((x, i) => (
+        <div key={i} className="mt-2 first:mt-0">
+          <div className="text-body font-medium whitespace-pre-wrap text-text">{x.q}</div>
+          <div className="mt-1 text-body whitespace-pre-wrap text-text-2">{x.a}</div>
+        </div>))}</div>}
     </div>
   )
 }
