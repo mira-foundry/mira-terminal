@@ -1,7 +1,7 @@
 /* Reviews : the pull requests open on GitHub, project by project (read with the gh command, nothing is changed).
    One click opens the default agent in the project to read and test it with you. */
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, GitPullRequest, GitPullRequestDraft, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, GitPullRequest, GitPullRequestDraft, RefreshCw, Search } from 'lucide-react'
 import type { ProjectInfo, Pull, Reviews } from '../../preload'
 import { AgentIcon } from './agents'
 import { IconButton, PrimaryButton, SecondaryButton, ICON } from './ui'
@@ -31,6 +31,10 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
 }) {
   const [folded, setFolded] = useState<string[]>(readFolded)
   const fold = (id: string) => setFolded((f) => { const n = f.includes(id) ? f.filter((x) => x !== id) : [...f, id]; localStorage.setItem(FOLDED, JSON.stringify(n)); return n })
+  // a search over the projects and their pull requests : project, repository, title, number, author or branch
+  const [q, setQ] = useState('')
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const hit = (...t: string[]) => { const all = t.join(' ').toLowerCase(); return words.every((w) => all.includes(w)) }
   const git = projects.filter((p) => p.git)
   const states = git.map((p) => reviews[p.id]?.state)
   const noGh = states.includes('nogh'), signedOut = states.includes('signedout')
@@ -40,7 +44,12 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
       <div className="drag flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
         {lead}
         <span className="text-body font-medium text-text">Reviews</span>
-        <IconButton onClick={onRefresh} title="Look again" className="ml-auto"><RefreshCw size={ICON} className={loading ? 'animate-spin' : ''} /></IconButton>
+        <div className="nodrag ml-auto flex h-7 w-56 items-center gap-2 rounded-sm border border-line px-2 focus-within:border-line-strong">
+          <Search size={13} className="shrink-0 text-text-3" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a project or pull request" spellCheck={false} onKeyDown={(e) => e.key === 'Escape' && setQ('')}
+            className="min-w-0 flex-1 bg-transparent text-body text-text outline-none placeholder:text-text-3" />
+        </div>
+        <IconButton onClick={onRefresh} title="Look again"><RefreshCw size={ICON} className={loading ? 'animate-spin' : ''} /></IconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="px-6 pt-5 pb-16">
@@ -63,7 +72,12 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
           {git.map((p) => {
             const r = reviews[p.id]
             if (!r || r.state === 'nogh' || r.state === 'signedout') return null
-            const shut = folded.includes(p.id), repo = r.state === 'ok' && r.pulls[0] ? repoOf(r.pulls[0].url) : ''
+            const repo = r.state === 'ok' && r.pulls[0] ? repoOf(r.pulls[0].url) : ''
+            // searching : a project that matches shows all its pull requests, otherwise only the ones that match ; folded or not, results show
+            const own = hit(p.name, repo)
+            const pulls = r.state === 'ok' ? (words.length && !own ? r.pulls.filter((pr) => hit(`#${pr.number}`, pr.title, pr.author, pr.branch)) : r.pulls) : []
+            if (words.length && !own && !pulls.length) return null
+            const shut = folded.includes(p.id) && !words.length
             return (
               <section key={p.id} className="mt-6 first:mt-0">
                 <button onClick={() => fold(p.id)} aria-expanded={!shut} className="flex h-9 w-full items-center gap-2 border-b border-line px-1 text-left hover:bg-surface-1">
@@ -76,7 +90,7 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
                   </span>
                 </button>
                 {!shut && <div className="pt-1">
-                  {r.state === 'ok' && r.pulls.map((pr) => {
+                  {r.state === 'ok' && pulls.map((pr) => {
                     const d = DECISION[pr.decision]
                     return (
                       <div key={pr.number} className="group flex h-10 items-center gap-3 rounded-sm px-3 text-body hover:bg-surface-1">
@@ -97,6 +111,7 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
             )
           })}
           {!git.length && <div className="py-16 text-center text-body text-text-3">No project uses git yet</div>}
+          {!!git.length && !!words.length && !git.some((p) => { const r = reviews[p.id]; if (!r || r.state === 'nogh' || r.state === 'signedout') return false; const repo = r.state === 'ok' && r.pulls[0] ? repoOf(r.pulls[0].url) : ''; return hit(p.name, repo) || (r.state === 'ok' && r.pulls.some((pr) => hit(`#${pr.number}`, pr.title, pr.author, pr.branch))) }) && <div className="py-16 text-center text-body text-text-3">Nothing matches “{q}”</div>}
         </div>
       </div>
     </div>
