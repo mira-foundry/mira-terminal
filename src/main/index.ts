@@ -25,7 +25,7 @@ import { registerNetwork, earlyNetwork } from './network'
 import { registerVoice } from './voice'
 import { registerAgentEvents } from './agentevents'
 import { registerDiagnostics } from './diagnostics'
-import { registerUpdates } from './updates'
+import { isUpdating, registerUpdates } from './updates'
 import { earlyGraphics, registerAdvanced } from './advanced'
 import { isMac } from './platform'
 
@@ -208,7 +208,8 @@ app.on('window-all-closed', () => {
 let quitting = false
 app.on('before-quit', (e) => {
   // terminals still running : ask once before closing them
-  if (!quitting && getSettings().confirmQuit && openTerminals() > 0) {
+  // (not for an update : its own window already said the terminals stop)
+  if (!quitting && !isUpdating() && getSettings().confirmQuit && openTerminals() > 0) {
     e.preventDefault()
     const n = openTerminals()
     const r = dialog.showMessageBoxSync({ type: 'question', buttons: ['Quit', 'Cancel'], defaultId: 0, cancelId: 1, message: `Quit Mira?`, detail: `${n} terminal${n === 1 ? ' is' : 's are'} still running. They will be closed.` })

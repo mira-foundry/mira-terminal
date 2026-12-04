@@ -23,8 +23,8 @@ export const AGENTS = [
 ] as const
 
 // what each permission mode adds to an agent's command line (from each agent's own docs)
-const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'yolo', string[]>>> = {
-  claude: { edits: ['--permission-mode', 'acceptEdits'], plan: ['--permission-mode', 'plan'], yolo: ['--dangerously-skip-permissions'] },
+const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'auto' | 'yolo', string[]>>> = {
+  claude: { edits: ['--permission-mode', 'acceptEdits'], plan: ['--permission-mode', 'plan'], auto: ['--permission-mode', 'auto'], yolo: ['--dangerously-skip-permissions'] },
   codex: { edits: ['--full-auto'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },
   gemini: { edits: ['--approval-mode', 'auto_edit'], yolo: ['--yolo'] },
   cursor: { yolo: ['--force'] },
@@ -163,7 +163,7 @@ export function registerAgents(): void {
   })
   ipcMain.handle('agents:usage', (_e, force?: boolean) => (getSettings().usageMeters ? usage(!!force) : []))
   // the command that starts an agent : its path, the permission flags chosen in settings, the extra arguments
-  ipcMain.handle('agents:command', async (_e, id: string, root?: string, session?: { id?: string; resume?: boolean }) => {
+  ipcMain.handle('agents:command', async (_e, id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string }) => {
     const a = AGENTS.find((x) => x.id === id)
     if (!a) return null
     const path = (await installed())[id]
@@ -171,6 +171,9 @@ export function registerAgents(): void {
     const st = getSettings(), conf = st.agents[id]
     // the agent's own mode, or the one set for all agents
     let mode = !conf || conf.mode === 'inherit' ? st.agentMode : conf.mode
+    // a reopened tab keeps the mode it was left in, if the agent has that mode
+    const kept = session?.mode
+    if (kept && (kept === 'default' || FLAGS[id]?.[kept as keyof (typeof FLAGS)[string]])) mode = kept as typeof mode
     // never skip prompts in a project the user has not trusted, or when it is locked
     if (mode === 'yolo' && (st.lockYolo || !root || !isTrusted(root))) mode = 'default'
     const flags = FLAGS[id]?.[mode] ?? []

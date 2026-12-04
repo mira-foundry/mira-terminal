@@ -147,6 +147,16 @@ const mira = {
     agents: () => ipcRenderer.invoke('board:agents') as Promise<{ id: string; installed: boolean; on: boolean }[]>,
     set: (id: string, on: boolean) => ipcRenderer.invoke('board:set', id, on) as Promise<string>
   },
+  // a new version downloaded and ready : the status bar offers it, a restart installs it
+  update: {
+    state: () => ipcRenderer.invoke('update:state') as Promise<{ version: string } | null>,
+    restart: () => ipcRenderer.invoke('update:restart') as Promise<string>,
+    onState: (fn: (s: { version: string } | null) => void) => {
+      const h = (_: unknown, s: { version: string } | null) => fn(s)
+      ipcRenderer.on('update:state', h)
+      return () => { ipcRenderer.off('update:state', h) }
+    }
+  },
   onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done') => void) => {
     const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done') => fn(pty, kind)
     ipcRenderer.on('agent:event', h)
@@ -176,7 +186,7 @@ const mira = {
     list: () => ipcRenderer.invoke('agents:list') as Promise<AgentInfo[]>,
     usage: (force?: boolean) => ipcRenderer.invoke('agents:usage', force) as Promise<AgentUsage[]>,
     mcp: () => ipcRenderer.invoke('agents:mcp') as Promise<string[]>,
-    command: (id: string, root?: string, session?: { id?: string; resume?: boolean }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string } | null>
+    command: (id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string } | null>
   },
   notes: {
     create: (root?: string) => ipcRenderer.invoke('notes:create', root) as Promise<string>,

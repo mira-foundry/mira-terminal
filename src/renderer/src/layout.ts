@@ -129,8 +129,9 @@ export const isSound = (lay: Layout): boolean => {
   return new Set(all).size === all.length && new Set(tabs).size === tabs.length
 }
 
-/* the least room a branch needs along an axis, in px : each pane keeps its tabs and a few lines (panes side by side add up) */
+/* the least room a branch needs along an axis, in px : a pane can be made very small, it only keeps its tab strip and a line or two
+   (panes side by side add up) */
 export function minSize(n: Node, dir: 'right' | 'down'): number {
-  if (isLeaf(n)) return dir === 'right' ? 280 : 180
+  if (isLeaf(n)) return dir === 'right' ? 140 : 72
   return n.dir === dir ? minSize(n.a, dir) + minSize(n.b, dir) : Math.max(minSize(n.a, dir), minSize(n.b, dir))
 }

@@ -1,6 +1,6 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Coffee, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, X } from 'lucide-react'
+import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Coffee, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
 import { exchange, type Exchange } from './peek'
 import { NoteView } from './NoteView'
@@ -29,7 +29,7 @@ import { isMac, kbd, shortcut } from './platform'
 
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
-type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
   recap?: Exchange[]; prev?: Exchange[] }
 // where a dragged tab will land : a side of a pane, a side of the whole screen, or into a pane's tabs
@@ -97,6 +97,11 @@ export function App() {
   const [closing, setClosing] = useState<{ key: number; what: string } | null>(null)
   // a session the map asks for : it only starts on the user's click here (the map page shows a repository's own data)
   const [asked, setAsked] = useState<{ project: ProjectInfo; key: string; label: string; prompt: string } | null>(null)
+  // a new version, downloaded in the background : offered in the status bar, installed on a restart the user chooses
+  const [update, setUpdate] = useState<{ version: string } | null>(null)
+  const [updateAsk, setUpdateAsk] = useState(false)
+  // once ready, it asks right away ; Later leaves it in the status bar
+  useEffect(() => { const got = (u: { version: string } | null) => { setUpdate(u); if (u) setUpdateAsk(true) }; void window.mira.update.state().then(got); return window.mira.update.onState(got) }, [])
   const [voice, setVoice] = useState<'off' | 'listening' | 'working'>('off')
   const mru = useRef<number[]>([])
   // back and forward : every place visited (project and tab), like a browser
@@ -129,7 +134,8 @@ export function App() {
           // a Claude tab continues its own conversation ; without one (older tabs) or when off, it starts a new one
           const resume = s.resumeAgents && t.agent === 'claude' && !!t.session
           const session = t.agent === 'claude' ? (resume ? t.session : crypto.randomUUID()) : undefined
-          const c = await window.mira.agents.command(t.agent, root, { id: session, resume })
+          // and comes back in the permission mode it was left in (switched with Shift+Tab)
+          const c = await window.mira.agents.command(t.agent, root, { id: session, resume, mode: t.mode })
           return { ...t, session, run: c?.command, yolo: c?.mode === 'yolo' }
         }))
         nextKey = Math.max(nextKey, ...back.map((t) => t.key + 1))
@@ -786,7 +792,8 @@ export function App() {
                 {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
                   : <TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
-                      previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined} />}
+                      previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined}
+                      onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} />}
               </div>
             )
           })}
@@ -861,8 +868,26 @@ export function App() {
         {current?.git && <span className="flex items-center gap-1"><GitBranch size={12} />git</span>}
         <button className="max-w-[40%] truncate hover:text-text" title={current ? `Open in ${st?.openIn ?? 'Finder'}` : undefined}
           onClick={() => current && void window.mira.openIn(current.path).then((r) => r && say(r))}>{(current?.path ?? home ?? '').replace(/^\/Users\/[^/]+/, '~')}</button>
-        <span className="tnum">v0.1</span>
+        {update
+          ? <button onClick={() => setUpdateAsk(true)} className="flex h-5 items-center gap-1.5 rounded-full bg-accent px-2 font-medium text-accent-text hover:bg-accent-hover"><ArrowUp size={12} strokeWidth={2.2} />Update to {update.version}</button>
+          : <span className="tnum">{version ? `v${version}` : ''}</span>}
       </footer>
+      {updateAsk && update && (() => {
+        const working = tabs.filter((t) => t.status === 'working').length
+        return (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={() => setUpdateAsk(false)}>
+            <div className="w-[400px] max-w-[92vw] rounded-md border border-line-strong bg-bg p-4 shadow-[var(--mira-shadow-float)]" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="text-title font-semibold text-text">Update to Mira {update.version}</div>
+              <p className="mt-1 text-body text-text-2">Mira restarts in a few seconds. Your tabs reopen as they are.</p>
+              {working > 0 && <p className="mt-2 text-body text-warn">{working === 1 ? '1 agent is' : `${working} agents are`} working and will stop.</p>}
+              <div className="mt-4 flex justify-end gap-2">
+                <SecondaryButton onClick={() => setUpdateAsk(false)}>Later</SecondaryButton>
+                <PrimaryButton autoFocus onClick={async () => { setUpdateAsk(false); const e = await window.mira.update.restart(); if (e) say(e) }}>Restart</PrimaryButton>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
       {asked && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={() => setAsked(null)}>
           <div className="w-[520px] max-w-[92vw] rounded-md border border-line-strong bg-bg p-4 shadow-[var(--mira-shadow-float)]" onMouseDown={(e) => e.stopPropagation()}>
@@ -932,10 +957,10 @@ function Divider({ split, box, area, onRatio }: { split: L.Split; box: L.Rect; a
     const a = area.current!.getBoundingClientRect()
     const move = (m: MouseEvent) => {
       const v = right ? (((m.clientX - a.left) / a.width) * 100 - box.l) / box.w : (((m.clientY - a.top) / a.height) * 100 - box.t) / box.h
-      // every pane keeps room for its tabs and a few lines (less only when the window itself is too small)
+      // every pane keeps room for its tab strip and a line or two (less only when the window itself is too small)
       const total = right ? (a.width * box.w) / 100 : (a.height * box.h) / 100
       const lo = Math.min(45, (L.minSize(split.a, split.dir) / total) * 100), hi = 100 - Math.min(45, (L.minSize(split.b, split.dir) / total) * 100)
-      onRatio(Math.min(Math.min(hi, 85), Math.max(Math.max(lo, 15), v * 100)))
+      onRatio(Math.min(hi, Math.max(lo, v * 100)))
     }
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); document.body.style.cursor = ''; document.body.classList.remove('mira-resizing') }
     document.body.style.cursor = right ? 'col-resize' : 'row-resize'
