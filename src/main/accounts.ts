@@ -10,14 +10,15 @@ import { join, resolve, sep } from 'node:path'
 import { posixShell } from './platform'
 
 export type AgentId = 'claude' | 'codex'
-type Stored = { claude: string[]; codex: string[]; active: Record<AgentId, string> }  // folders ; 'system' is the usual one
+// folders ; 'system' is the usual one. pending : the account just added, used as soon as its sign-in is done
+type Stored = { claude: string[]; codex: string[]; active: Record<AgentId, string>; pending?: Partial<Record<AgentId, string>> }
 export type Account = { id: string; agent: AgentId; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean }
 
 const H = homedir()
 const root = () => join(app.getPath('userData'), 'accounts')
 const file = () => join(root(), 'accounts.json')
 function load(): Stored {
-  try { const s = JSON.parse(readFileSync(file(), 'utf8')); return { claude: s.claude ?? [], codex: s.codex ?? [], active: { claude: s.active?.claude ?? 'system', codex: s.active?.codex ?? 'system' } } }
+  try { const s = JSON.parse(readFileSync(file(), 'utf8')); return { claude: s.claude ?? [], codex: s.codex ?? [], active: { claude: s.active?.claude ?? 'system', codex: s.active?.codex ?? 'system' }, pending: s.pending ?? {} } }
   catch { return { claude: [], codex: [], active: { claude: 'system', codex: 'system' } } }
 }
 const save = (s: Stored) => { mkdirSync(root(), { recursive: true }); writeFileSync(file(), JSON.stringify(s, null, 1)) }
@@ -52,11 +53,18 @@ function codexInfo(dir: string | null): { signedIn: boolean; email: string; plan
 export async function listAccounts(agent: AgentId): Promise<Account[]> {
   const s = load()
   const dirs: (string | null)[] = [null, ...s[agent]]
-  return Promise.all(dirs.map(async (dir) => {
+  const list = await Promise.all(dirs.map(async (dir) => {
     const info = agent === 'claude' ? await claudeInfo(dir) : codexInfo(dir)
     const id = dir ? idOf(dir) : 'system'
     return { id, agent, dir, system: !dir, ...info, active: s.active[agent] === id }
   }))
+  // an account just added becomes the one in use once its sign-in is done : adding an account means using it
+  const p = s.pending?.[agent]
+  if (p && list.some((a) => a.id === p && a.signedIn)) {
+    s.active[agent] = p; delete s.pending![agent]; save(s)
+    for (const a of list) a.active = a.id === p
+  }
+  return list
 }
 
 /* the folder of the account in use, or null for the system one */
@@ -105,6 +113,7 @@ export function registerAccounts(): void {
     let dir: string | undefined
     for (const d of load()[agent] ?? []) if (!(agent === 'claude' ? await claudeInfo(d) : codexInfo(d)).signedIn) { dir = d; break }
     dir ??= newAccount(agent)
+    const s = load(); s.pending = { ...s.pending, [agent]: idOf(dir) }; save(s)
     const q = `'${dir.replace(/'/g, `'\\''`)}'`
     return { id: idOf(dir), command: agent === 'claude' ? `CLAUDE_CONFIG_DIR=${q} claude auth login` : `CODEX_HOME=${q} codex login` }
   })
