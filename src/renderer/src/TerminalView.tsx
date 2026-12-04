@@ -352,7 +352,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   return (
     <div ref={wrap} {...dropFiles} className="absolute inset-0 flex flex-col overflow-hidden" style={{ visibility: active ? 'visible' : 'hidden', background: terminalTheme(st).background }}>
       {previous && previous.length > 0 && <PreviousSession items={previous} onClose={() => onPreviousClose?.()} />}
-      <div className="relative min-h-0 flex-1">
+      {/* isolate : the terminal runs on under the message box, and xterm's own layers (z-index 5 and up) would otherwise
+          cover the box and take its clicks */}
+      <div className="relative isolate min-h-0 flex-1">
       <div className="absolute inset-x-0 top-0" onMouseMove={() => typing && setTyping(false)} style={{ bottom: front ? -under : 0, cursor: typing ? 'none' : undefined, background: terminalTheme(st).background, padding: `${st?.padY ?? 10}px ${st?.padX ?? 14}px 0` }}>
         <div ref={host} className="relative h-full w-full" />
         {front && cover && <div className="pointer-events-none absolute inset-x-0 overflow-hidden" style={{ top: (st?.padY ?? 10) + cover.top, ...(cover.height === null ? { bottom: 0 } : { height: cover.height }), background: terminalTheme(st).background }}>
