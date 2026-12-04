@@ -81,6 +81,33 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   const [ghost, setGhost] = useState<{ line: number; col: number; at: number; until: number } | null>(null)
   const real = !!view?.lines.some((l) => l.some((s) => !s.dim && s.text))
   const offsetOf = (row: number, col: number) => (view ? view.lines.slice(0, row).reduce((a, l) => a + l.reduce((b, s) => b + [...s.text].length, 0), 0) + col : 0)
+  // keys sent in small bursts : an agent reading a long burst of arrows or deletions at once drops some of them
+  const sendKeys = (seqs: string[]) => {
+    let i = 0
+    const burst = () => { const part = seqs.slice(i, i + 6); i += part.length; if (part.length) keys(part.join('')); if (i < seqs.length) setTimeout(burst, 14) }
+    burst()
+  }
+  /* the part of the agent's input selected in the box, as offsets in it ([from, to)), or null */
+  const selected = (): [number, number] | null => {
+    const sel = window.getSelection(), box = boxRef.current
+    if (!view || !real || !box || !sel || sel.isCollapsed || !sel.rangeCount || !box.contains(sel.anchorNode)) return null
+    const r = sel.getRangeAt(0)
+    let a = Infinity, b = -1
+    box.querySelectorAll<HTMLElement>('[data-r] [data-c]').forEach((span) => {
+      const t = span.firstChild
+      if (!t || t.nodeType !== 3 || !r.intersectsNode(t)) return
+      const base = offsetOf(Number((span.closest('[data-r]') as HTMLElement).dataset.r), Number(span.dataset.c))
+      const from = t === r.startContainer ? r.startOffset : 0, to = t === r.endContainer ? r.endOffset : (t.textContent ?? '').length
+      if (to > from) { a = Math.min(a, base + from); b = Math.max(b, base + to) }
+    })
+    return b > a ? [a, b] : null
+  }
+  /* the selection taken out of the agent's input : its cursor to the end of it, then as many deletions as it has characters */
+  const cut = (range: [number, number], then: string[] = []) => {
+    const at = view?.caret ? offsetOf(view.caret.line, view.caret.col) : range[1]
+    const move = range[1] - at
+    sendKeys([...Array(Math.min(2000, Math.abs(move))).fill(move > 0 ? '\x1b[C' : '\x1b[D'), ...Array(range[1] - range[0]).fill('\x7f'), ...then])
+  }
   const place = (x: number, y: number) => {
     if (!view?.caret || !real) return
     const r = document.caretRangeFromPoint?.(x, y), node = r?.startContainer
@@ -90,11 +117,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
     const row = Number(line.dataset.r), col = Number(span.dataset.c) + (node?.nodeType === 3 ? r.startOffset : 0)
     const diff = offsetOf(row, col) - offsetOf(view.caret.line, view.caret.col)
     if (diff) setGhost({ line: row, col, at: offsetOf(row, col), until: Date.now() + 1500 })
-    // in small bursts : an agent reading a long burst of arrows at once drops some of them
-    const step = diff > 0 ? '\x1b[C' : '\x1b[D'
-    let left = Math.min(2000, Math.abs(diff))
-    const burst = () => { const n = Math.min(6, left); left -= n; keys(step.repeat(n)); if (left > 0) setTimeout(burst, 14) }
-    if (left) burst()
+    sendKeys(Array(Math.min(2000, Math.abs(diff))).fill(diff > 0 ? '\x1b[C' : '\x1b[D'))
   }
   // the whole text selected, to copy it : ⌘A, or a double-click
   const selectAll = () => { const r = document.createRange(); r.selectNodeContents(boxRef.current!); const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r); boxRef.current!.focus({ preventScroll: true }) }
@@ -110,12 +133,26 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
     place(e.clientX, e.clientY); focusTerm()
   }
   const onKey = (e: React.KeyboardEvent) => {
-    if ((isMac ? e.metaKey : e.ctrlKey) && (e.key === 'c' || e.key === 'C')) return   // the browser copies the selection
-    if ((isMac ? e.metaKey : e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAll(); return }
+    // a modifier alone (⌘ on its way to ⌘C, Shift, Option…) keeps the selection
+    if (['Meta', 'Control', 'Alt', 'Shift', 'CapsLock', 'Fn'].includes(e.key)) return
+    const cmd = isMac ? e.metaKey : e.ctrlKey
+    if (cmd && (e.key === 'c' || e.key === 'C')) return   // the browser copies the selection
+    if (cmd && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAll(); return }
+    const range = selected()
+    // ⌘X : copied, then taken out of the agent's input
+    if (cmd && (e.key === 'x' || e.key === 'X')) {
+      e.preventDefault()
+      if (range) { void navigator.clipboard.writeText(window.getSelection()?.toString() ?? ''); cut(range) }
+      window.getSelection()?.removeAllRanges(); focusTerm(); return
+    }
     // Shift+Tab is its own key for the agents (Claude Code cycles its modes with it) : not a plain Tab
     const seq = e.key === 'Tab' && e.shiftKey ? '\x1b[Z' : SEQ[e.key] ?? (e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : null)
     window.getSelection()?.removeAllRanges(); focusTerm()
-    if (seq) { e.preventDefault(); keys(seq) }
+    if (!seq) return
+    e.preventDefault()
+    // a selection, then Delete or a letter : the selection goes, as in any text field (the letter takes its place)
+    if (range && (e.key === 'Backspace' || e.key === 'Delete' || e.key.length === 1)) { cut(range, e.key.length === 1 ? [seq] : []); return }
+    keys(seq)
   }
   // the click's caret stays until the agent's caret reaches it (or a moment has passed)
   const agentAt = view?.caret ? offsetOf(view.caret.line, view.caret.col) : -1
