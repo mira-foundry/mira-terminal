@@ -50,7 +50,7 @@ Open a project and Mira draws its architecture: the apps, the services, the data
 
 ### Every agent, side by side
 
-Claude Code on top, Codex under it, Gemini in the next tab. Tabs, split panes and several windows. Each agent keeps its own message box and tells you when it needs you.
+Claude Code on top, Codex under it, Gemini in the next tab. Tabs, split panes and several windows. Each agent keeps its own message box and tells you when it needs you. Reopen Mira and every agent tab is back, with your last three exchanges on top.
 
 </td>
 <td width="50%">
@@ -74,7 +74,7 @@ Every project in the sidebar with its agents under it. A turning ring while an a
 
 ### Tasks that get done
 
-A board for all your projects, as a board, a list or a table. Hand a task to an agent and start it from its card. Tasks are saved in your repository, not on a server.
+A board for all your projects, as a board, a list or a table. Hand a task to an agent and start it from its card. Your agents share the board: they move the task they work on to review for you to test, add the ones worth keeping, and see what you or another agent changed, several at once. Each task keeps its history, from the idea to done. Tasks are saved in your repository, not on a server.
 
 </td>
 <td width="50%">
@@ -109,7 +109,7 @@ Several accounts, each with its usage per day, week and month, so you know which
 
 ## Supported agents
 
-Mira finds these on your Mac and gives each one its logo, its message box and its permission modes. Any other agent that runs in a terminal runs in Mira too.
+Mira finds these on your computer and gives each one its logo, its message box and its permission modes. Any other agent that runs in a terminal runs in Mira too.
 
 <p>
   <a href="https://docs.anthropic.com/en/docs/claude-code"><kbd><img src="https://www.google.com/s2/favicons?domain=claude.ai&sz=64" alt="" width="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
@@ -202,7 +202,7 @@ Then run `/miraterminal` in Claude Code: it draws the map and opens it in your b
 | `src/preload` | The bridge between the UI and the main process: only these functions are exposed |
 | `src/renderer` | The interface: React 19, Tailwind CSS 4, xterm.js, Monaco |
 | `skill/miraterminal` | The project map: indexer and server (Python), viewer (plain JavaScript, Three.js) |
-| `site` | The landing page |
+| `board` | The task tools agents use for a project's board: a small local MCP server, no network |
 
 The look follows one small design system, described in [`DESIGN.md`](DESIGN.md): pure black, hairline borders, colour only for state.
 
