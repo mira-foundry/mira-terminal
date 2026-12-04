@@ -1,6 +1,7 @@
 /* Reviews : the pull requests open on GitHub, project by project (read with the gh command, nothing is changed).
    One click opens the default agent in the project to read and test it with you. */
-import { ExternalLink, FolderGit2, GitBranch, GitPullRequest, GitPullRequestDraft, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, ChevronRight, ExternalLink, FolderGit2, GitBranch, GitPullRequest, GitPullRequestDraft, RefreshCw } from 'lucide-react'
 import type { ProjectInfo, Pull, Reviews } from '../../preload'
 import { AgentIcon } from './agents'
 import { IconButton, PrimaryButton, SecondaryButton, ICON } from './ui'
@@ -13,6 +14,12 @@ const ago = (iso: string) => {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`
   return `${Math.round(s / 86400)} d ago`
 }
+// the repository a pull request belongs to, read from its address (github.com/owner/repo/pull/12)
+const repoOf = (url: string) => url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? ''
+// the projects folded on this page, kept between visits
+const FOLDED = 'mira-reviews-folded'
+const readFolded = (): string[] => { try { return JSON.parse(localStorage.getItem(FOLDED) || '[]') } catch { return [] } }
+
 const DECISION: Record<string, { label: string; tone: string }> = {
   APPROVED: { label: 'Approved', tone: 'text-ok' }, CHANGES_REQUESTED: { label: 'Changes asked', tone: 'text-warn' }, REVIEW_REQUIRED: { label: 'Review needed', tone: 'text-text-2' }
 }
@@ -22,6 +29,8 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
   onReview: (p: ProjectInfo, pr: Pull) => void; onRun: (command: string, title: string) => void
   agent: string; agentName: string; lead?: React.ReactNode
 }) {
+  const [folded, setFolded] = useState<string[]>(readFolded)
+  const fold = (id: string) => setFolded((f) => { const n = f.includes(id) ? f.filter((x) => x !== id) : [...f, id]; localStorage.setItem(FOLDED, JSON.stringify(n)); return n })
   const git = projects.filter((p) => p.git)
   const states = git.map((p) => reviews[p.id]?.state)
   const noGh = states.includes('nogh'), signedOut = states.includes('signedout')
@@ -54,16 +63,19 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
           {git.map((p) => {
             const r = reviews[p.id]
             if (!r || r.state === 'nogh' || r.state === 'signedout') return null
+            const shut = folded.includes(p.id), repo = r.state === 'ok' && r.pulls[0] ? repoOf(r.pulls[0].url) : ''
             return (
               <section key={p.id} className="mt-6 first:mt-0">
-                <div className="flex h-9 items-center gap-2 border-b border-line px-1">
+                <button onClick={() => fold(p.id)} aria-expanded={!shut} className="flex h-9 w-full items-center gap-2 border-b border-line px-1 text-left hover:bg-surface-1">
+                  <span className="text-text-3">{shut ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</span>
                   <span className="text-text-2"><FolderGit2 size={15} /></span>
                   <span className="truncate text-body font-medium text-text">{p.name}</span>
-                  <span className="ml-auto text-meta text-text-3 tnum">
+                  {repo && <span className="truncate font-mono text-meta text-text-3">{repo}</span>}
+                  <span className="ml-auto shrink-0 text-meta text-text-3 tnum">
                     {r.state === 'ok' ? (r.pulls.length ? `${r.pulls.length} open` : 'Nothing to review') : r.state === 'nogithub' ? 'Not on GitHub' : 'Could not be read'}
                   </span>
-                </div>
-                <div className="pt-1">
+                </button>
+                {!shut && <div className="pt-1">
                   {r.state === 'ok' && r.pulls.map((pr) => {
                     const d = DECISION[pr.decision]
                     return (
@@ -80,7 +92,7 @@ export function ReviewsPage({ projects, reviews, loading, onRefresh, onReview, o
                       </div>
                     )
                   })}
-                </div>
+                </div>}
               </section>
             )
           })}
