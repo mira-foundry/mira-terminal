@@ -30,20 +30,27 @@ const fontOf = (f?: string) => {
 
 type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
   /* the last exchanges of this tab's previous session, shown on top when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
-  /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void }
+  /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void
+  /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void }
+// the mode the agent's footer shows, as Mira's settings name it
+const MODE_KEY: Record<string, string> = { Ask: 'default', 'Accept edits': 'edits', Plan: 'plan', Auto: 'auto', Bypass: 'yolo' }
 
-export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, previous, onPreviousClose, onTurn }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, previous, onPreviousClose, onTurn, onMode }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
   const [ring, setRing] = useState(false)
   const labelRef = useRef(label)
+  const activeRef = useRef(active)
+  activeRef.current = active
   labelRef.current = label
   // the agent's input box is back and nothing says it works : its turn is over, even without its "done" (an interrupted turn sends none)
   const onIdleRef = useRef(onIdle)
   onIdleRef.current = onIdle
   const onTurnRef = useRef(onTurn)
   onTurnRef.current = onTurn
+  const onModeRef = useRef(onMode)
+  onModeRef.current = onMode
   const idleOnScreen = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | 0>(0)
   const [ask, setAsk] = useState<string | null>(null)
@@ -102,6 +109,10 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri)))
+    /* links a program sends as terminal hyperlinks (Claude Code does, localhost included) : xterm's default asks in a dialog,
+       then opens an empty window and sets its address after, which the app refuses. Opened like the plain links instead :
+       the main process sends web links to the browser and nothing else. */
+    term.options.linkHandler = { activate: (_e, uri) => { if (/^https?:\/\//i.test(uri)) window.open(uri) } }
     term.open(el)
     // drawn by the graphics card ; if it is lost or refused, the plain drawing comes back by itself
     try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl) } catch { /* no WebGL : plain drawing */ }
@@ -118,6 +129,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     api.current = { term, fit }
     let id: string | undefined
     let alive = true
+    let lastMode = ''
     let unkeep = () => {}
     const offData = window.mira.term.onData((tid, data) => { if (tid === id) term.write(data) })
     const offExit = window.mira.term.onExit((tid, code) => { if (tid === id) onExit?.(code) })
@@ -267,6 +279,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
         const tail = Array.from({ length: rows - end }, (_, i) => line(end + i)).join('\n')
         const ns = statusOf(c.agent, all.join('\n'), tail)
         setStatus((o) => (o.model === ns.model && o.effort === ns.effort && o.mode === ns.mode ? o : ns))
+        // the permission mode the agent is in (changed with Shift+Tab) : kept with the tab, so it comes back in it
+        const mode = ns.mode && MODE_KEY[ns.mode]
+        if (mode && mode !== lastMode) { lastMode = mode; onModeRef.current?.(mode) }
       })
     }
     term.onRender(findInput)
@@ -279,9 +294,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     term.onSelectionChange(() => { if (settingsNow()?.copyOnSelect && term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()) })
     term.onResize(({ cols, rows }) => id && window.mira.term.resize(id, cols, rows))
     term.onTitleChange((t) => t && !run && onTitle?.(t))
-    const ro = new ResizeObserver(() => { if (el.offsetWidth) fit.fit() })
+    /* the new size reaches the shell once the pane has stopped moving : while a tab is dragged or a pane resized, each frame
+       would resize the program inside, and an agent redraws its whole screen each time (text jumping or written twice).
+       A hidden tab is not resized at all : it fits again when it comes back on screen. */
+    let settle: ReturnType<typeof setTimeout> | undefined
+    const ro = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (el.offsetWidth && activeRef.current) fit.fit() }, 90) })
     ro.observe(el)
-    return () => { alive = false; cancelAnimationFrame(raf); clearTimeout(retry); if (idleTimer.current) clearTimeout(idleTimer.current); unkeep(); ro.disconnect(); offData(); offExit(); if (id) window.mira.term.kill(id); term.dispose() }
+    return () => { alive = false; clearTimeout(settle); cancelAnimationFrame(raf); clearTimeout(retry); if (idleTimer.current) clearTimeout(idleTimer.current); unkeep(); ro.disconnect(); offData(); offExit(); if (id) window.mira.term.kill(id); term.dispose() }
     // a terminal lives as long as its tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
