@@ -47,19 +47,21 @@
     $('side-new-ic').innerHTML = logo((state.agents.find((a) => a.id !== 'shell') || {}).id || 'claude')
     $('side-new-ic').className = `ic a-${(state.agents.find((a) => a.id !== 'shell') || {}).id || 'claude'}`
     $('side-fold').classList.toggle('shut', fold)
-    const groups = new Map(state.projects.map((p) => [p.path, { name: p.name, path: p.path, sessions: [] }]))
+    const groups = new Map(state.projects.map((p) => [p.path, { name: p.name, path: p.path, folder: p.folder, folderAt: p.folderAt, sessions: [] }]))
     for (const s of state.sessions) {
       const p = projectFor(s); const key = p ? p.path : s.cwd
       if (!groups.has(key)) groups.set(key, { name: base(s.cwd), path: s.cwd, sessions: [] })
       groups.get(key).sessions.push(s)
     }
-    const all = [...groups.values()].sort((a, b) => (b.sessions.length ? 1 : 0) - (a.sessions.length ? 1 : 0))
+    // the sidebar's folders first, in their order, then the projects in none ; those with agents first in each
+    const all = [...groups.values()].sort((a, b) => (a.folder ? a.folderAt : 1e9) - (b.folder ? b.folderAt : 1e9) || (b.sessions.length ? 1 : 0) - (a.sessions.length ? 1 : 0))
     const cur = session(), here = cur && (projectFor(cur)?.path ?? cur.cwd)
     $('projects').hidden = fold
-    $('projects').innerHTML = all.length ? all.map((g) => {
+    $('projects').innerHTML = all.length ? all.map((g, i) => {
       const closed = shut.has(g.path)
-      return `
-      <div class="sp">
+      const head = g.folder && g.folder !== all[i - 1]?.folder ? `<div class="fold-name"><span class="ic">${ICON.folder}</span><span class="nm">${esc(g.folder)}</span></div>` : ''
+      return `${head}
+      <div class="sp ${g.folder ? 'filed' : ''}">
         <div class="prow ${g.path === here ? 'here' : ''}">
           <button class="pname" data-fold="${esc(g.path)}"><span class="ic">${ICON.folder}</span><span class="nm">${esc(g.name)}</span>${g.sessions.length ? `<span class="caret2 ${closed ? 'shut' : ''}">${ICON.tri}</span>` : ''}</button>
           <button class="add" data-new="${esc(g.path)}" data-name="${esc(g.name)}" aria-label="New in ${esc(g.name)}">${ICON.plus}</button>

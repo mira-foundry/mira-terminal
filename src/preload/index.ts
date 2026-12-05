@@ -4,7 +4,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 export type AgentInfo = { id: string; label: string; cmd: string; installed: boolean; path: string | null }
 export type UsageWindow = { used: number; resetsAt: number | null }
 export type AgentUsage = { id: string; session: UsageWindow | null; weekly: UsageWindow | null }
-export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean }
+export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean; folder?: string }
+export type ProjectFolder = { id: string; name: string; open: boolean }
 
 export type AgentConf = { show: boolean; mode: 'inherit' | 'default' | 'edits' | 'plan' | 'yolo'; args: string; model: string }
 export type Account = { id: string; agent: string; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean }
@@ -211,6 +212,9 @@ const mira = {
     trust: (path: string, trusted: boolean) => ipcRenderer.invoke('projects:trust', path, trusted) as Promise<boolean>,
     remove: (id: string) => ipcRenderer.invoke('projects:remove', id) as Promise<boolean>,
     reorder: (ids: string[]) => ipcRenderer.invoke('projects:reorder', ids) as Promise<boolean>,
+    folders: () => ipcRenderer.invoke('projects:folders') as Promise<ProjectFolder[]>,
+    saveFolders: (folders: ProjectFolder[]) => ipcRenderer.invoke('projects:saveFolders', folders) as Promise<boolean>,
+    setFolder: (id: string, folder: string | null) => ipcRenderer.invoke('projects:setFolder', id, folder) as Promise<boolean>,
     onCloneProgress: (fn: (line: string) => void) => {
       const h = (_: unknown, l: string) => fn(l)
       ipcRenderer.on('projects:cloneProgress', h)

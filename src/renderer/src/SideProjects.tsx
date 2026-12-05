@@ -2,9 +2,9 @@
    No small status icons : what an agent does is said by the tab's own text (amber : waits for you, bold : finished unseen, breathing : working). */
 import { useEffect, useRef, useState } from 'react'
 import { useSettings } from './settings'
-import { FolderGit2, FolderOpen, ListTodo, X } from 'lucide-react'
+import { Folder, FolderGit2, FolderOpen, ListTodo, Pencil, X } from 'lucide-react'
 import type { Peek } from './peek'
-import type { ProjectInfo } from '../../preload'
+import type { ProjectFolder, ProjectInfo } from '../../preload'
 
 export type SideTab = { key: number; title: string; projectId?: string; agent?: string; live?: string; block?: unknown; file?: string; note?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean; since?: number }
 
@@ -18,13 +18,16 @@ const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); re
 /* the worst state of a project's tabs, for its icon in the narrow sidebar */
 export const projectState = (tabs: SideTab[]) => { const l = tabs.map(stateOf); return l.includes('needs') ? 'needs' : l.includes('working') ? 'working' : l.includes('unread') ? 'unread' : null }
 
-export function SideProjects({ icons, projects, tabs, current, active, onScreen, page, collapsed, onToggle, onOpen, onTab, onClose, icon, tip, openCount, onTasks, peek, onMove, onRemove }: {
+export function SideProjects({ icons, projects, tabs, current, active, onScreen, page, collapsed, onToggle, onOpen, onTab, onClose, icon, tip, openCount, onTasks, peek, onMove, onRemove, folders, onFolders, onFile, renaming, setRenaming }: {
   icons: Record<string, string>; projects: ProjectInfo[]; tabs: SideTab[]; current?: string; active: number; onScreen: Set<number>; page: boolean
   collapsed: Set<string>; onToggle: (id: string) => void; onOpen: (p: ProjectInfo) => void; onTab: (p: ProjectInfo, key: number) => void; onClose: (key: number) => void
   icon: (t: SideTab) => React.ReactNode; tip: (t: SideTab) => string; openCount: (id: string) => number; onTasks: (id: string) => void
   peek: (t: SideTab) => Peek | null
   onMove: (id: string, to: string, before: boolean) => void
   onRemove: (p: ProjectInfo) => void
+  // folders to sort the projects : saved whole, in their order ; a project is filed in one (or taken out, null)
+  folders: ProjectFolder[]; onFolders: (l: ProjectFolder[]) => void; onFile: (id: string, folder: string | null) => void
+  renaming: string | null; setRenaming: (id: string | null) => void
 }) {
   // the card shown beside an agent's tab after a short hover : what it last said, or what it asks you
   const st = useSettings()
@@ -44,71 +47,152 @@ export function SideProjects({ icons, projects, tabs, current, active, onScreen,
   const [drag, setDrag] = useState<string | null>(null)
   const [mark, setMark] = useState<{ id: string; before: boolean } | null>(null)
   const MIME = 'application/x-mira-project'
+  // a folder is dragged too, to change the folders' order ; a project dropped on a folder goes in it
+  const FMIME = 'application/x-mira-folder'
+  const [fmark, setFmark] = useState<{ id: string; before: boolean } | null>(null)
+  const [into, setInto] = useState<string | null>(null)
+  const [out, setOut] = useState(false)
+  const known = new Set(folders.map((f) => f.id))
+  const loose = projects.filter((p) => !p.folder || !known.has(p.folder))
+  const endDrag = () => { setDrag(null); setMark(null); setFmark(null); setInto(null); setOut(false) }
+  const row = (p: ProjectInfo) => {
+      const own = tabs.filter((t) => t.projectId === p.id).sort((a, b) => rank(a) - rank(b))
+      const shut = collapsed.has(p.id)
+      const here = current === p.id
+      const waits = own.some((t) => stateOf(t) === 'needs')
+      const n = openCount(p.id)
+      return (
+        <div key={p.id} className={`group/p relative mb-0.5 ${drag === p.id ? 'opacity-40' : ''}`}>
+          {mark?.id === p.id && <i className={`pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-text ${mark.before ? '-top-px' : '-bottom-px'}`} />}
+          <div onClick={() => onOpen(p)} title={p.path} draggable
+            onDragStart={(e) => { e.dataTransfer.setData(MIME, p.id); e.dataTransfer.effectAllowed = 'move'; setDrag(p.id) }}
+            onDragEnd={endDrag}
+            onDragOver={(e) => { if (!e.dataTransfer.types.includes(MIME)) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const before = e.clientY < r.top + r.height / 2; setMark((m) => (m?.id === p.id && m.before === before ? m : { id: p.id, before })) }}
+            onDragLeave={() => setMark((m) => (m?.id === p.id ? null : m))}
+            onDrop={(e) => { const id = e.dataTransfer.getData(MIME); if (!id) return; e.preventDefault(); if (mark) onMove(id, p.id, mark.before); endDrag() }}
+            className={`flex h-8 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body ${here && !page ? 'bg-surface-2' : 'hover:bg-surface-1'}`}>
+            {/* the project's own icon when it has one, else a folder */}
+            <span className="shrink-0 text-text-2">{icons[p.id] ? <img src={icons[p.id]} alt="" className="h-4 w-4 rounded-[3px] object-contain" /> : p.git ? <FolderGit2 size={15} /> : <FolderOpen size={15} />}</span>
+            <span className={`min-w-0 truncate ${shut && waits ? 'text-warn' : 'text-text'}`}>{p.name}</span>
+            {/* the small filled arrow after the name, like the section's title : shows or hides its tabs */}
+            {own.length > 0 ? <button onClick={(e) => { e.stopPropagation(); onToggle(p.id) }} title={shut ? 'Show its tabs' : 'Hide its tabs'}
+              className="grid h-5 w-4 shrink-0 place-items-center text-text-3 hover:text-text">
+              <svg width="8" height="8" viewBox="0 0 8 8" className={`transition-transform ${shut ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
+            </button> : null}
+            <span className="flex-1" />
+            {n > 0 && <span role="button" title="Open tasks" onClick={(e) => { e.stopPropagation(); onTasks(p.id) }}
+              className="flex shrink-0 items-center gap-1 text-meta text-text tnum group-hover/p:hidden"><ListTodo size={11} />{n}</span>}
+            {/* out of the list (the folder stays on disk) : shown on hover, in place of the tasks count */}
+            <button onClick={(e) => { e.stopPropagation(); onRemove(p) }} title="Remove from the list (the folder stays on disk)"
+              className="hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text group-hover/p:grid"><X size={12} /></button>
+          </div>
+          {!shut && own.length > 0 && (
+            <div className="relative ml-[15px]">
+              {own.map((t, i) => {
+                const s = stateOf(t)
+                const on = here && !page && t.key === active
+                const last = i === own.length - 1
+                return (
+                  <div key={t.key} className="group/t relative pl-3.5">
+                    {/* soft rounded elbows, in the strong line colour : the faint one disappears on the light theme's #fafafa sidebar */}
+                    {!last && <i className="pointer-events-none absolute top-0 bottom-0 left-0 w-px bg-line-strong" />}
+                    <i className="pointer-events-none absolute top-0 left-0 h-1/2 w-2.5 rounded-bl-md border-b border-l border-line-strong" />
+                    <div onClick={() => { leave(); onTab(p, t.key) }} title={t.agent || t.live ? undefined : tip(t)} onMouseEnter={(e) => enter(t, e.currentTarget)} onMouseLeave={leave}
+                      className={`mira-row flex h-7 cursor-default items-center gap-2 rounded-sm pr-7 pl-1.5 text-body ${stClass(s)} ${on ? 'bg-surface-1' : 'hover:bg-surface-1'}`}>
+                      <span className="mira-ic h-4 w-4 shrink-0 text-text-2">{icon(t)}</span>
+                      <span className={`mira-nm min-w-0 flex-1 truncate ${on || (here && onScreen.has(t.key)) ? 'text-text' : 'text-text-2'}`}>
+                        {t.dirty ? `${t.title} •` : t.title}
+                      </span>
+                      {s === 'working' && st?.tabWorking === 'timer' && t.since ? <span className="shrink-0 text-meta text-text-2 tnum">{clock(Date.now() - t.since)}</span> : null}
+                      {s === 'unread' && st?.tabDone === 'word' ? <span className="shrink-0 text-meta text-text">Done</span> : null}
+                    </div>
+                    <button onClick={(e) => { e.stopPropagation(); onClose(t.key) }} title="Close"
+                      className="absolute top-1/2 right-1.5 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 opacity-0 hover:bg-surface-3 hover:text-text group-hover/t:opacity-100"><X size={12} /></button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )
+  }
   return (
     <>
       {card && <HoverCard {...card} />}
-      {projects.map((p) => {
-        const own = tabs.filter((t) => t.projectId === p.id).sort((a, b) => rank(a) - rank(b))
-        const shut = collapsed.has(p.id)
-        const here = current === p.id
-        const waits = own.some((t) => stateOf(t) === 'needs')
-        const n = openCount(p.id)
+      {folders.map((f) => {
+        const inside = projects.filter((p) => p.folder === f.id)
+        const waits = !f.open && inside.some((p) => tabs.some((t) => t.projectId === p.id && stateOf(t) === 'needs'))
         return (
-          <div key={p.id} className={`group/p relative mb-0.5 ${drag === p.id ? 'opacity-40' : ''}`}>
-            {mark?.id === p.id && <i className={`pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-text ${mark.before ? '-top-px' : '-bottom-px'}`} />}
-            <div onClick={() => onOpen(p)} title={p.path} draggable
-              onDragStart={(e) => { e.dataTransfer.setData(MIME, p.id); e.dataTransfer.effectAllowed = 'move'; setDrag(p.id) }}
-              onDragEnd={() => { setDrag(null); setMark(null) }}
-              onDragOver={(e) => { if (!e.dataTransfer.types.includes(MIME)) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const before = e.clientY < r.top + r.height / 2; setMark((m) => (m?.id === p.id && m.before === before ? m : { id: p.id, before })) }}
-              onDragLeave={() => setMark((m) => (m?.id === p.id ? null : m))}
-              onDrop={(e) => { const id = e.dataTransfer.getData(MIME); if (!id) return; e.preventDefault(); if (mark) onMove(id, p.id, mark.before); setDrag(null); setMark(null) }}
-              className={`flex h-8 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body ${here && !page ? 'bg-surface-2' : 'hover:bg-surface-1'}`}>
-              {/* the project's own icon when it has one, else a folder */}
-              <span className="shrink-0 text-text-2">{icons[p.id] ? <img src={icons[p.id]} alt="" className="h-4 w-4 rounded-[3px] object-contain" /> : p.git ? <FolderGit2 size={15} /> : <FolderOpen size={15} />}</span>
-              <span className={`min-w-0 truncate ${shut && waits ? 'text-warn' : 'text-text'}`}>{p.name}</span>
-              {/* the small filled arrow after the name, like the section's title : shows or hides its tabs */}
-              {own.length > 0 ? <button onClick={(e) => { e.stopPropagation(); onToggle(p.id) }} title={shut ? 'Show its tabs' : 'Hide its tabs'}
-                className="grid h-5 w-4 shrink-0 place-items-center text-text-3 hover:text-text">
-                <svg width="8" height="8" viewBox="0 0 8 8" className={`transition-transform ${shut ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
-              </button> : null}
+          <div key={f.id} className={`group/f relative mb-0.5 ${drag === f.id ? 'opacity-40' : ''}`}>
+            {fmark?.id === f.id && <i className={`pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-text ${fmark.before ? '-top-px' : '-bottom-px'}`} />}
+            <div onClick={(e) => { if (e.detail > 1 || renaming === f.id) return; onFolders(folders.map((x) => (x.id === f.id ? { ...x, open: !x.open } : x))) }}
+              // a double click renames : the first click opened or closed it, the second puts it back
+              onDoubleClick={() => { onFolders(folders.map((x) => (x.id === f.id ? { ...x, open: !x.open } : x))); setRenaming(f.id) }} title={f.open ? 'Hide its projects' : 'Show its projects'} draggable={renaming !== f.id}
+              onDragStart={(e) => { e.dataTransfer.setData(FMIME, f.id); e.dataTransfer.effectAllowed = 'move'; setDrag(f.id) }}
+              onDragEnd={endDrag}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes(MIME)) { e.preventDefault(); setInto(f.id); return }
+                if (!e.dataTransfer.types.includes(FMIME)) return
+                e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const before = e.clientY < r.top + r.height / 2
+                setFmark((m) => (m?.id === f.id && m.before === before ? m : { id: f.id, before }))
+              }}
+              onDragLeave={() => { setInto((x) => (x === f.id ? null : x)); setFmark((m) => (m?.id === f.id ? null : m)) }}
+              onDrop={(e) => {
+                e.preventDefault()
+                const pid = e.dataTransfer.getData(MIME), fid = e.dataTransfer.getData(FMIME)
+                if (pid) { onFile(pid, f.id); if (!f.open) onFolders(folders.map((x) => (x.id === f.id ? { ...x, open: true } : x))) }
+                else if (fid && fmark && fid !== f.id) {
+                  const moving = folders.find((x) => x.id === fid)!, rest = folders.filter((x) => x.id !== fid)
+                  const at = rest.findIndex((x) => x.id === f.id) + (fmark.before ? 0 : 1)
+                  onFolders([...rest.slice(0, at), moving, ...rest.slice(at)])
+                }
+                endDrag()
+              }}
+              className={`flex h-8 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body ${into === f.id ? 'bg-accent-soft ring-1 ring-inset ring-accent-line' : 'hover:bg-surface-1'}`}>
+              <span className="shrink-0 text-text-2">{f.open ? <FolderOpen size={15} /> : <Folder size={15} />}</span>
+              {renaming === f.id
+                ? <FolderName name={f.name} done={(name) => { setRenaming(null); if (name !== null && name !== f.name) onFolders(folders.map((x) => (x.id === f.id ? { ...x, name } : x))) }} />
+                : <span className={`min-w-0 truncate ${waits ? 'text-warn' : 'text-text'}`}>{f.name}</span>}
+              {renaming !== f.id && <svg width="8" height="8" viewBox="0 0 8 8" className={`shrink-0 text-text-3 transition-transform ${f.open ? '' : '-rotate-90'}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>}
               <span className="flex-1" />
-              {n > 0 && <span role="button" title="Open tasks" onClick={(e) => { e.stopPropagation(); onTasks(p.id) }}
-                className="flex shrink-0 items-center gap-1 text-meta text-text tnum group-hover/p:hidden"><ListTodo size={11} />{n}</span>}
-              {/* out of the list (the folder stays on disk) : shown on hover, in place of the tasks count */}
-              <button onClick={(e) => { e.stopPropagation(); onRemove(p) }} title="Remove from the list (the folder stays on disk)"
-                className="hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text group-hover/p:grid"><X size={12} /></button>
+              {renaming !== f.id && <>
+                {inside.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/f:hidden">{inside.length}</span>}
+                <button onClick={(e) => { e.stopPropagation(); setRenaming(f.id) }} title="Rename"
+                  className="hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text group-hover/f:grid"><Pencil size={12} /></button>
+                {/* its projects go back to the list : nothing on disk is touched */}
+                <button onClick={(e) => { e.stopPropagation(); onFolders(folders.filter((x) => x.id !== f.id)) }} title="Remove the folder (its projects stay in the list)"
+                  className="hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text group-hover/f:grid"><X size={12} /></button>
+              </>}
             </div>
-            {!shut && own.length > 0 && (
-              <div className="relative ml-[15px]">
-                {own.map((t, i) => {
-                  const s = stateOf(t)
-                  const on = here && !page && t.key === active
-                  const last = i === own.length - 1
-                  return (
-                    <div key={t.key} className="group/t relative pl-3.5">
-                      {/* soft rounded elbows, in the strong line colour : the faint one disappears on the light theme's #fafafa sidebar */}
-                      {!last && <i className="pointer-events-none absolute top-0 bottom-0 left-0 w-px bg-line-strong" />}
-                      <i className="pointer-events-none absolute top-0 left-0 h-1/2 w-2.5 rounded-bl-md border-b border-l border-line-strong" />
-                      <div onClick={() => { leave(); onTab(p, t.key) }} title={t.agent || t.live ? undefined : tip(t)} onMouseEnter={(e) => enter(t, e.currentTarget)} onMouseLeave={leave}
-                        className={`mira-row flex h-7 cursor-default items-center gap-2 rounded-sm pr-7 pl-1.5 text-body ${stClass(s)} ${on ? 'bg-surface-1' : 'hover:bg-surface-1'}`}>
-                        <span className="mira-ic h-4 w-4 shrink-0 text-text-2">{icon(t)}</span>
-                        <span className={`mira-nm min-w-0 flex-1 truncate ${on || (here && onScreen.has(t.key)) ? 'text-text' : 'text-text-2'}`}>
-                          {t.dirty ? `${t.title} •` : t.title}
-                        </span>
-                        {s === 'working' && st?.tabWorking === 'timer' && t.since ? <span className="shrink-0 text-meta text-text-2 tnum">{clock(Date.now() - t.since)}</span> : null}
-                        {s === 'unread' && st?.tabDone === 'word' ? <span className="shrink-0 text-meta text-text">Done</span> : null}
-                      </div>
-                      <button onClick={(e) => { e.stopPropagation(); onClose(t.key) }} title="Close"
-                        className="absolute top-1/2 right-1.5 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 opacity-0 hover:bg-surface-3 hover:text-text group-hover/t:opacity-100"><X size={12} /></button>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+            {f.open && (inside.length > 0
+              ? <div className="ml-3">{inside.map(row)}</div>
+              : <div className="ml-3 flex h-7 items-center pl-2 text-meta text-text-3">Drop a project here</div>)}
           </div>
         )
       })}
+      {loose.map(row)}
+      {/* while a filed project is dragged : a place to take it out of its folder */}
+      {drag && folders.length > 0 && projects.find((p) => p.id === drag)?.folder && (
+        <div onDragOver={(e) => { if (!e.dataTransfer.types.includes(MIME)) return; e.preventDefault(); setOut(true) }} onDragLeave={() => setOut(false)}
+          onDrop={(e) => { const id = e.dataTransfer.getData(MIME); if (!id) return; e.preventDefault(); onFile(id, null); endDrag() }}
+          className={`mt-1 flex h-8 items-center justify-center rounded-sm border border-dashed text-meta ${out ? 'border-line-strong bg-surface-2 text-text' : 'border-line text-text-3'}`}>
+          Take out of the folder
+        </div>
+      )}
     </>
+  )
+}
+
+/* a folder's name, edited in place : Enter or leaving the field keeps it, Escape gives up */
+function FolderName({ name, done }: { name: string; done: (name: string | null) => void }) {
+  const [v, setV] = useState(name)
+  const ended = useRef(false)
+  const end = (x: string | null) => { if (ended.current) return; ended.current = true; done(x === null ? null : x.trim() || name) }
+  return (
+    <input autoFocus value={v} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.currentTarget.select()} maxLength={80}
+      onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { if (e.key === 'Enter') end(v); if (e.key === 'Escape') end(null) }} onBlur={() => end(v)}
+      className="h-6 min-w-0 flex-1 rounded-sm border border-line-strong bg-surface-2 px-1.5 text-body text-text outline-none focus:border-accent" />
   )
 }
 

@@ -159,6 +159,8 @@ svg { width: calc(var(--gap) * 2.5); height: calc(var(--gap) * 2.5); fill: none;
 .trow.on { background: var(--mira-surface-1); color: var(--mira-text); }
 .trow.work .nm { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .45; } }
+.fold-name { display: flex; align-items: center; gap: calc(var(--gap) * 1.25); height: calc(var(--tap) * .8); padding: 0 var(--gap); color: var(--mira-text-2); }
+.sp.filed { margin-left: calc(var(--gap) * 1.5); }
 .empty { padding: var(--gap); color: var(--mira-text-3); }
 
 /* the sheet, from the bottom */

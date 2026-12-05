@@ -12,7 +12,7 @@ import { listTasks, moveTask } from '../../remote/tasks.mjs'
 import { readChat, CHAT_AGENTS } from '../../remote/transcripts.mjs'
 import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
-import { listProjects } from './projects'
+import { listProjects, loadFolders } from './projects'
 import { AGENTS } from './agents'
 import { copiesHome } from './copies'
 import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, terminalSize, writeTerminal } from './terminals'
@@ -35,7 +35,8 @@ const labelOf = (agent?: string) => AGENTS.find((a) => a.id === agent)?.label ??
 
 const adapter = {
   name: () => hostname().replace(/\.local$/, ''),
-  projects: () => listProjects().map((p) => ({ name: p.name, path: p.path })),
+  // with the sidebar folder each one is filed in, so the phone sorts them the same way
+  projects: () => { const f = new Map(loadFolders().map((x, i) => [x.id, { name: x.name, at: i }])); return listProjects().map((p) => ({ name: p.name, path: p.path, folder: p.folder ? f.get(p.folder)?.name : undefined, folderAt: p.folder ? f.get(p.folder)?.at : undefined })) },
   agents: () => AGENTS.map((a) => ({ id: a.id, label: a.label })),
   sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}`, chat: !!t.agent, screen: !CHAT_AGENTS.includes(t.agent ?? ''), project: projectOf(t.cwd)?.path })),
   // the agent's conversation, read from its own files (the account in use first)

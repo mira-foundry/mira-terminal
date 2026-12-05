@@ -4,7 +4,7 @@ import { WhereAgentsRun } from './WhereAgentsRun'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
+import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
 import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
@@ -29,7 +29,7 @@ import type { Idea, Pull, Reviews, Task } from '../../preload'
 import { useSettings } from './settings'
 import { startDictation, stopDictation, isRecording, dictatesInBox, voiceEvent } from './dictation'
 import { peek as peekScreen } from './peek'
-import type { ProjectInfo } from '../../preload'
+import type { ProjectFolder, ProjectInfo } from '../../preload'
 import { isMac, kbd, shortcut } from './platform'
 
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
@@ -56,6 +56,23 @@ const claudeWith = (file: string) => `claude "$(cat '${file.replace(/'/g, `'\\''
 
 export function App() {
   const [projects, setProjects] = useState<ProjectInfo[]>([])
+  // folders to sort the sidebar's projects ; renaming : the folder whose name is being edited (a new one starts so)
+  const [folders, setFolders] = useState<ProjectFolder[]>([])
+  const [renaming, setRenaming] = useState<string | null>(null)
+  useEffect(() => { void window.mira.projects.folders().then(setFolders) }, [])
+  const saveFolders = (l: ProjectFolder[]) => {
+    setFolders(l); void window.mira.projects.saveFolders(l)
+    const ids = new Set(l.map((f) => f.id))
+    setProjects((ps) => ps.map((p) => (p.folder && !ids.has(p.folder) ? { ...p, folder: undefined } : p)))
+  }
+  const fileProject = (id: string, folder: string | null) => {
+    setProjects((ps) => ps.map((p) => (p.id === id ? { ...p, folder: folder ?? undefined } : p)))
+    void window.mira.projects.setFolder(id, folder)
+  }
+  const newFolder = () => {
+    const id = `f${Date.now().toString(36)}`
+    saveFolders([...folders, { id, name: 'New folder', open: true }]); setFold(false); setRenaming(id)
+  }
   const [current, setCurrent] = useState<ProjectInfo | null>(null)
   const [tabs, setTabs] = useState<TermTab[]>([])
   const [home, setHome] = useState<string>()
@@ -723,7 +740,8 @@ export function App() {
               Projects
               <svg width="8" height="8" viewBox="0 0 8 8" className={`text-text-2 transition-transform ${fold ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
             </button>
-            <IconButton onClick={addProject} title="Add project" className="ml-auto"><Plus size={ICON} /></IconButton>
+            <IconButton onClick={newFolder} title="New folder" className="ml-auto"><FolderPlus size={ICON} /></IconButton>
+            <IconButton onClick={addProject} title="Add project"><Plus size={ICON} /></IconButton>
           </div>
           {addError && <div className="px-[17px] pb-1 text-meta text-bad">{addError}</div>}
           {!fold && <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
@@ -740,8 +758,12 @@ export function App() {
                 if (current?.id === p.id) goHome()
                 say(`${p.name} removed from the list`)
               }}
+              folders={folders} onFolders={saveFolders} onFile={fileProject} renaming={renaming} setRenaming={setRenaming}
               onMove={(id, to, before) => setProjects((l) => {
-                const moving = l.find((x) => x.id === id); if (!moving || id === to) return l
+                const found = l.find((x) => x.id === id), target = l.find((x) => x.id === to); if (!found || !target || id === to) return l
+                // dropped beside a project, it joins that project's folder (or leaves its own)
+                const moving = found.folder === target.folder ? found : { ...found, folder: target.folder }
+                if (moving !== found) void window.mira.projects.setFolder(id, target.folder ?? null)
                 const rest = l.filter((x) => x.id !== id), at = rest.findIndex((x) => x.id === to) + (before ? 0 : 1)
                 const next = [...rest.slice(0, at), moving, ...rest.slice(at)]
                 void window.mira.projects.reorder(next.map((x) => x.id))

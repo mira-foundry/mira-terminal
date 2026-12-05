@@ -51,7 +51,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'askBeforeDelete', section: 'agents', label: 'Ask before deleting files', words: 'protection delete rm' },
   { id: 'agent-claude', section: 'agents', label: 'Claude Code', words: 'claude anthropic' },
   { id: 'agent-codex', section: 'agents', label: 'Codex', words: 'openai chatgpt' },
-  { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex switch' },
+  { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex gemini google switch' },
   { id: 'taskBoard', section: 'agents', label: 'Agents follow the task board', words: 'tasks board todo review status coordination' },
   { id: 'agentCopies', section: 'agents', label: 'Each agent in its own copy', words: 'worktree git branch copy parallel conflict merge isolate' },
   { id: 'copiesMerge', section: 'agents', label: 'When an agent in a copy finishes', words: 'merge automatic ask main branch copy finished done' },
@@ -1002,6 +1002,7 @@ function TabsPreview() {
           collapsed={new Set()} onToggle={none} onOpen={none} onTab={none} onClose={none}
           icon={(t) => (t.agent ? <AgentIcon id={t.agent} /> : <SquareTerminal size={14} />)} tip={(t) => t.title}
           openCount={() => 0} onTasks={none} onMove={none} onRemove={none}
+          folders={[]} onFolders={none} onFile={none} renaming={null} setRenaming={none}
           peek={(t) => (t.status === 'needs' ? { text: 'Should the yearly plan show a discount?', questions: 1 } : t.status === 'done' ? { text: 'The tests pass, 24 of 24.', questions: 0 } : t.status === 'working' ? { text: 'Reading the login routes.', questions: 0 } : null)} />
       </div>
       {/* the narrow sidebar : the project's most pressing tab shows on its icon */}

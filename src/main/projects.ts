@@ -7,9 +7,19 @@ import { ensureStructureMap } from './structure'
 import { startAnalysis } from './analyse'
 
 // trusted: the user agreed to let this project run its own code through Mira (map checks, automatic diagram), for this path, until they turn it off
-export type Project = { id: string; name: string; path: string; addedAt: number; openedAt: number; trusted?: boolean }
+// folder : the sidebar folder it is filed in, if any
+export type Project = { id: string; name: string; path: string; addedAt: number; openedAt: number; trusted?: boolean; folder?: string }
+// the sidebar's folders, in their order ; open : its projects are shown
+export type ProjectFolder = { id: string; name: string; open: boolean }
 
 const file = () => join(app.getPath('userData'), 'projects.json')
+const foldersFile = () => join(app.getPath('userData'), 'project-folders.json')
+export function loadFolders(): ProjectFolder[] {
+  try {
+    const l = JSON.parse(readFileSync(foldersFile(), 'utf8'))
+    return Array.isArray(l) ? l.filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string').map((f) => ({ id: f.id, name: f.name, open: f.open !== false })) : []
+  } catch { return [] }
+}
 
 function load(): Project[] {
   try {
@@ -183,4 +193,27 @@ export function registerProjects(): void {
     return true
   })
   ipcMain.handle('projects:remove', (_e, id: string) => { save(load().filter((p) => p.id !== id)); return true })
+
+  /* folders, to sort the sidebar's projects : only a name and an order, kept in Mira's data (the project folders on disk are not touched) */
+  ipcMain.handle('projects:folders', () => loadFolders())
+  // the whole list in its new order (added, renamed, opened or closed, removed) ; the projects of a removed folder go back to the list
+  ipcMain.handle('projects:saveFolders', (_e, folders: unknown) => {
+    if (!Array.isArray(folders)) return false
+    const clean: ProjectFolder[] = folders
+      .filter((f): f is ProjectFolder => !!f && typeof f.id === 'string' && /^[\w-]{1,40}$/.test(f.id) && typeof f.name === 'string')
+      .map((f) => ({ id: f.id, name: f.name.trim().slice(0, 80) || 'Folder', open: f.open !== false }))
+    mkdirSync(app.getPath('userData'), { recursive: true })
+    writeFileSync(foldersFile(), JSON.stringify(clean, null, 1))
+    const ids = new Set(clean.map((f) => f.id)), list = load()
+    if (list.some((p) => p.folder && !ids.has(p.folder))) save(list.map((p) => (p.folder && !ids.has(p.folder) ? { ...p, folder: undefined } : p)))
+    return true
+  })
+  // files a project in a folder, or takes it out (null)
+  ipcMain.handle('projects:setFolder', (_e, id: string, folder: string | null) => {
+    if (folder !== null && !loadFolders().some((f) => f.id === folder)) return false
+    const list = load(), p = list.find((x) => x.id === id)
+    if (!p) return false
+    if (folder) p.folder = folder; else delete p.folder
+    save(list); return true
+  })
 }
