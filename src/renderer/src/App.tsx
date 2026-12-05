@@ -946,7 +946,7 @@ export function App() {
         {/* no dots : what is on is said in white, what is off stays grey */}
         {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
         {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
-        {st && <ThemeSwitch theme={st.theme} />}
+        {st && st.showTheme !== false && <ThemeSwitch theme={st.theme} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
         {!online && <span className="flex items-center gap-1.5 text-bad" title="This Mac has no network. Agents cannot reach their services until it is back."><WifiOff size={12} />Offline</span>}
@@ -1187,8 +1187,8 @@ function RailButton({ title, active, onClick, className = '', children }: { titl
   )
 }
 
-/* light or dark in one click, from the status bar : back to the dark theme last used (Mira, Dim or High contrast).
-   System is read as what the Mac shows now, and a click leaves it for a fixed theme */
+/* light or dark in one click, from the status bar (from pull request #14) : back to the dark theme last used (Mira, Dim or
+   High contrast). System reads as what the computer shows now, and a click leaves it for a fixed theme */
 const LAST_DARK = 'mira-last-dark-theme'
 function ThemeSwitch({ theme }: { theme: 'system' | 'light' | 'mira' | 'dim' | 'contrast' }) {
   const [sysDark, setSysDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -1204,7 +1204,7 @@ function ThemeSwitch({ theme }: { theme: 'system' | 'light' | 'mira' | 'dim' | '
   }
   return (
     <button onClick={next} className="flex items-center gap-1.5 hover:text-text" title={dark ? 'Switch to the light theme' : 'Switch to the dark theme'}>
-      {dark ? <Moon size={12} /> : <Sun size={12} />}{dark ? 'Dark' : 'Light'}
+      {dark ? <Moon size={12} aria-hidden /> : <Sun size={12} aria-hidden />}{dark ? 'Dark' : 'Light'}
     </button>
   )
 }

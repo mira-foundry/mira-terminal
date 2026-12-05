@@ -83,6 +83,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'usageAs', section: 'appearance', label: 'Show usage as', words: 'used left remaining percent' },
   { id: 'showPorts', section: 'appearance', label: 'Open ports in the status bar', words: 'phone qr code mobile wifi localhost server' },
   { id: 'showAwake', section: 'appearance', label: 'Where agents run, in the status bar' },
+  { id: 'showTheme', section: 'appearance', label: 'Light and dark, in the status bar', words: 'theme switch dark mode light mode' },
   { id: 'agent-mode', section: 'agents', label: 'Permission mode', words: 'yolo skip prompts accept edits plan dangerously' },
   { id: 'agent-model', section: 'agents', label: 'Model', words: 'model opus sonnet haiku fable gpt gemini default diagram' },
   { id: 'agent-args', section: 'agents', label: 'Extra arguments', words: 'flags command' },
@@ -331,6 +332,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 {L('usageAs', 'Show usage as', undefined, <Choice value={s.usageAs} options={[['used', 'Used'], ['left', 'Left']]} set={(v) => set({ usageAs: v as Settings['usageAs'] })} />)}
                 {L('showPorts', 'Open ports in the status bar', undefined, <Toggle on={s.showPorts} set={(v) => set({ showPorts: v })} />)}
                 {L('showAwake', 'Where agents run, in the status bar', 'This computer, a phone or a server, and keeping awake.', <Toggle on={s.showAwake} set={(v) => set({ showAwake: v })} />)}
+                {L('showTheme', 'Light and dark, in the status bar', 'Switches between the light theme and your dark theme in one click.', <Toggle on={s.showTheme} set={(v) => set({ showTheme: v })} />)}
               </Card>
             </>
           )}

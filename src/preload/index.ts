@@ -30,7 +30,7 @@ export type Settings = {
   uiFont: 'Geist' | 'System' | 'Inter' | 'Atkinson Hyperlegible'; reduceMotion: boolean; showAppName: boolean
   termPalette: 'mira' | 'ghostty' | 'onedark' | 'dracula' | 'solarized' | 'gruvbox'; tabWorking: 'ring' | 'breathe' | 'light' | 'shimmer' | 'timer'; tabDone: 'markg' | 'ringg' | 'ringw' | 'markw' | 'bold' | 'word' | 'green'; tabNeeds: 'mark' | 'name' | 'both'; taskPalette: 'mira' | 'pastel' | 'vivid' | 'sunset' | 'forest' | 'mono'; termBg: string; termFg: string; termCursor: string
   fontWeight: 'light' | 'normal' | 'medium' | 'bold'; padX: number; padY: number; inactiveDim: number; dividerWidth: number
-  uiZoom: number; showUsage: boolean; usageAs: 'used' | 'left'; showPorts: boolean; showAwake: boolean
+  uiZoom: number; showUsage: boolean; usageAs: 'used' | 'left'; showPorts: boolean; showAwake: boolean; showTheme: boolean
   fontFamily: 'Menlo' | 'SF Mono' | 'Monaco' | 'JetBrains Mono' | 'Fira Code' | 'Geist Mono'; letterSpacing: number; rightClickPaste: boolean; bell: 'off' | 'visual' | 'notify'; minContrast: number
   notifyOnlyAway: boolean; notifySound: boolean; notifyEnabled: boolean; notifyDone: boolean; notifyNeeds: boolean; notifySoundName: string; dockBadge: boolean
   fontSize: number; lineHeight: number; cursorStyle: 'block' | 'bar' | 'underline'; cursorBlink: boolean; scrollback: number; copyOnSelect: boolean; optionAsMeta: boolean

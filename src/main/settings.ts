@@ -109,6 +109,7 @@ export const DEFAULTS = {
   usageAs: 'used' as 'used' | 'left',
   showPorts: true,
   showAwake: true,
+  showTheme: true,
   // terminal, more
   fontFamily: 'Menlo' as 'Menlo' | 'SF Mono' | 'Monaco' | 'JetBrains Mono' | 'Fira Code' | 'Geist Mono',
   letterSpacing: 0,
@@ -240,6 +241,7 @@ function clean(raw: Record<string, unknown>): Settings {
     usageAs: pick(raw.usageAs, d.usageAs, oneOf('used', 'left')),
     showPorts: pick(raw.showPorts, d.showPorts, bool),
     showAwake: pick(raw.showAwake, d.showAwake, bool),
+    showTheme: pick(raw.showTheme, d.showTheme, bool),
     fontFamily: pick(raw.fontFamily, d.fontFamily, oneOf('Menlo', 'SF Mono', 'Monaco', 'JetBrains Mono', 'Fira Code', 'Geist Mono')),
     letterSpacing: pick(raw.letterSpacing, d.letterSpacing, num(-2, 4)),
     rightClickPaste: pick(raw.rightClickPaste, d.rightClickPaste, bool),
