@@ -193,6 +193,7 @@ const mira = {
       return () => { ipcRenderer.off('update:state', h) }
     }
   },
+  agentNeeds: (pty: string) => ipcRenderer.send('agent:needs', pty),
   onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done') => void) => {
     const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done') => fn(pty, kind)
     ipcRenderer.on('agent:event', h)

@@ -573,6 +573,8 @@ export function App() {
     const t = tabs.find((x) => x.key === key)
     // the same end told twice (its hook and its screen) : once is enough
     if (kind === 'done' && t?.status === 'done') return
+    // the same wait told twice (its hook and its screen) : one notification
+    if (kind === 'needs' && t?.status === 'needs') return
     if (kind === 'done') { const ex = exchange(pty); if (ex) addTurn(key, ex) }
     // an agent in its own copy finished : its work goes into the main branch (or Mira asks, see Settings)
     if (kind === 'done' && t?.copy && t.cwd) void window.mira.copies.finished(t.cwd)
@@ -875,6 +877,7 @@ export function App() {
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
                   : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
                       onWorking={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && (!t.agent || t.agent !== 'claude')) agentEvent(id, 'working') }}
+                      onNeeds={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && t.status !== 'needs') window.mira.agentNeeds(id) }}
                       onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
                       previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined}
                       onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} /></div></div>}

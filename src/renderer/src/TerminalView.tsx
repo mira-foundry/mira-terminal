@@ -33,13 +33,14 @@ type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: s
      do not say it (Codex only says when it is done, Gemini, Cursor, Copilot and Grok say nothing) */
   onWorking?: () => void
   onTurnEnd?: () => void
+  /* the agent shows a choice and waits (a permission, a menu) : for every agent, its hooks or not */ onNeeds?: () => void
   /* the last exchanges of this tab's previous session, written in the terminal when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
   /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void
   /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void }
 // the mode the agent's footer shows, as Mira's settings name it
 const MODE_KEY: Record<string, string> = { Ask: 'default', 'Accept edits': 'edits', Plan: 'plan', Auto: 'auto', Bypass: 'yolo' }
 
-export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, previous, onPreviousClose, onTurn, onMode }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, onNeeds, previous, onPreviousClose, onTurn, onMode }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
@@ -59,6 +60,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   const onTurnEndRef = useRef(onTurnEnd)
   onTurnEndRef.current = onTurnEnd
   const wasWorking = useRef(false)
+  const onNeedsRef = useRef(onNeeds)
+  onNeedsRef.current = onNeeds
+  const wasAsking = useRef(false)
   const endTimer = useRef(0)
   const onTurnRef = useRef(onTurn)
   onTurnRef.current = onTurn
@@ -225,8 +229,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
           // a turn that starts : the tab shows the agent at work
           if (working && !wasWorking.current) { clearTimeout(endTimer.current); endTimer.current = 0; onWorkingRef.current?.() }
           // the turn ends once the sign stays away a moment (it blinks out between two steps of the same turn)
-          if (!working && wasWorking.current) endTimer.current = window.setTimeout(() => { endTimer.current = 0; if (!wasWorking.current) onTurnEndRef.current?.() }, 2500)
+          if (!working && wasWorking.current) endTimer.current = window.setTimeout(() => { endTimer.current = 0; if (!wasWorking.current && !wasAsking.current) onTurnEndRef.current?.() }, 2500)
           wasWorking.current = working
+          // a choice waiting at the bottom : a numbered line under the selection mark (❯ 1. Yes), or a (y/n) question
+          let asking = false
+          for (let r = rows - 1; r >= Math.max(0, rows - 16) && !asking; r--) { const t = line(r); if (/^\s*[│┃]?\s*(❯|›|»|●|→|▶)\s*\d+[.)]\s+\S/.test(t) || /\(y\/n\)|\[y\/n\]/i.test(t)) asking = true }
+          if (asking && !wasAsking.current) onNeedsRef.current?.()
+          wasAsking.current = asking
           if (idleOnScreen.current && !idleTimer.current) idleTimer.current = setTimeout(() => { idleTimer.current = 0; if (idleOnScreen.current) { onIdleRef.current?.(); const x = exchange(api.current?.id); if (x) onTurnRef.current?.(x) } }, 3000)
         }
         // the agent redraws its box in several steps (a paste, an image) : a box missing for an instant stays shown,

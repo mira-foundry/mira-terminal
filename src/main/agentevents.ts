@@ -32,6 +32,8 @@ export function registerAgentEvents(): void {
     rmSync(join(dir, String(name)), { force: true })
     send(m[1], m[2])
   })
+  // an agent that shows a choice on its screen (Codex, Gemini, Cursor, Copilot, Grok tell nothing else) : it waits for you
+  ipcMain.on('agent:needs', (_e, id: string) => { if (typeof id === 'string' && /^t\d+$/.test(id) && last.get(id) !== 'needs') send(id, 'needs') })
   // the Dock badge : how many agents wait for you or finished while you were away
   ipcMain.handle('app:badge', (_e, n: number) => { if (process.platform === 'darwin') app.dock?.setBadge(n > 0 ? String(Math.min(99, n | 0)) : ''); return true })
 }
