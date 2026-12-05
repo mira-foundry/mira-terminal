@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Mira</title>
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -32,7 +32,6 @@
         <span class="title" id="title">Mira</span>
         <span class="sub" id="sub"></span>
       </button>
-      <button class="icon" id="view" aria-label="Terminal view" hidden><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></button>
       <button class="icon" id="new" aria-label="New agent"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button>
     </header>
 
@@ -55,13 +54,13 @@
         <button data-k="up" aria-label="Up">↑</button><button data-k="down" aria-label="Down">↓</button>
         <button data-k="enter">Enter</button><button data-k="esc">Esc</button><button data-k="stab">Mode</button><button data-k="ctrlc" class="stop">Stop</button>
       </div>
+      <!-- the box, in the shape Mira gives it on the computer : Claude's box, or a pill for Codex and Gemini -->
       <form class="box" id="box">
+        <button type="button" class="bt" id="keys-toggle" aria-label="Keys"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></button>
         <textarea id="msg" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" spellcheck="true"></textarea>
-        <div class="tools">
-          <button type="button" class="tool" id="keys-toggle" aria-label="Keys"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg>Keys</button>
-          <span class="grow"></span>
-          <button type="submit" class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
-        </div>
+        <span class="grow"></span>
+        <button type="button" class="bt" id="view" aria-label="Show the terminal" hidden></button>
+        <button type="submit" class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </form>
     </footer>
   </div>
@@ -72,9 +71,14 @@
     <nav class="side" id="side">
       <div class="side-top">
         <img src="/icon-192.png" alt="" class="mark">
-        <div class="grow"><div class="title" id="host">Mira</div><div class="sub"><span class="live" id="live"></span><span id="status">Connecting…</span></div></div>
+        <div class="grow"><div class="host" id="host">Mira</div><div class="sub"><span class="live" id="live"></span><span id="status">Connecting…</span></div></div>
       </div>
-      <button class="primary" id="side-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New agent</button>
+      <!-- as in Mira's sidebar : the actions, then the projects with their agents joined by thin lines -->
+      <div class="side-actions">
+        <button class="srow" id="side-new"><span class="ic" id="side-new-ic"></span>New agent</button>
+        <button class="srow" id="side-term"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>New terminal</button>
+      </div>
+      <div class="sec"><button class="sec-t" id="side-fold">Projects<svg viewBox="0 0 8 8" class="tri"><path d="M1 2.2h6L4 6.2z"/></svg></button></div>
       <div class="side-list" id="projects"></div>
     </nav>
   </div>
@@ -94,6 +98,7 @@
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
   <script src="/agents.js"></script>
+  <script src="/screen.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

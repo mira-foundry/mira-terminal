@@ -29,27 +29,47 @@
   let current = localStorage.getItem('mira-current')
   const views = JSON.parse(localStorage.getItem('mira-views') || '{}')   // per session : 'chat' or 'term'
   const session = () => state.sessions.find((x) => x.id === current)
+  // a session's project : the one Mira names (an agent in its own copy works out of the project's folder), else by its folder
+  const projectFor = (s) => (s.project && state.projects.find((p) => p.path === s.project)) || projectOf(s.cwd)
   const projectOf = (cwd) => state.projects.filter((p) => cwd === p.path || cwd.startsWith(p.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]
   const viewOf = (s) => (s && s.chat ? views[s.id] || 'chat' : 'term')
   const busy = (id) => working.has(id)
 
-  /* ---------- the sidebar ---------- */
+  /* ---------- the sidebar : as in Mira's, each project with its agents joined to it by thin rounded lines ---------- */
+  const ICON = { folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>', tri: '<svg viewBox="0 0 8 8" class="tri"><path d="M1 2.2h6L4 6.2z"/></svg>', plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' }
+  const shut = new Set(JSON.parse(localStorage.getItem('mira-shut') || '[]'))   // projects folded
+  let fold = localStorage.getItem('mira-fold') === '1'                          // the whole list folded
+  const ic = (id) => `<span class="ic a-${esc(id)}">${logo(id)}</span>`
   function drawSide() {
     $('host').textContent = state.name
     $('live').className = `live ${online ? 'on' : ''}`
     $('status').textContent = online ? 'Connected' : 'Reconnecting…'
+    $('side-new-ic').innerHTML = logo((state.agents.find((a) => a.id !== 'shell') || {}).id || 'claude')
+    $('side-new-ic').className = `ic a-${(state.agents.find((a) => a.id !== 'shell') || {}).id || 'claude'}`
+    $('side-fold').classList.toggle('shut', fold)
     const groups = new Map(state.projects.map((p) => [p.path, { name: p.name, path: p.path, sessions: [] }]))
     for (const s of state.sessions) {
-      const p = projectOf(s.cwd); const key = p ? p.path : s.cwd
+      const p = projectFor(s); const key = p ? p.path : s.cwd
       if (!groups.has(key)) groups.set(key, { name: base(s.cwd), path: s.cwd, sessions: [] })
       groups.get(key).sessions.push(s)
     }
     const all = [...groups.values()].sort((a, b) => (b.sessions.length ? 1 : 0) - (a.sessions.length ? 1 : 0))
-    $('projects').innerHTML = all.map((g) => `
+    const cur = session(), here = cur && (projectFor(cur)?.path ?? cur.cwd)
+    $('projects').hidden = fold
+    $('projects').innerHTML = all.length ? all.map((g) => {
+      const closed = shut.has(g.path)
+      return `
       <div class="sp">
-        <div class="sp-head"><span class="grow">${esc(g.name)}</span><button class="add" data-new="${esc(g.path)}" data-name="${esc(g.name)}" aria-label="New in ${esc(g.name)}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
-        ${g.sessions.map((s) => `<button class="sa ${s.id === current ? 'on' : ''}" data-id="${esc(s.id)}"><span class="logo">${logo(s.agent)}</span><span class="grow">${esc(AGENT[s.agent] || 'Terminal')}</span><span class="dot ${busy(s.id) ? 'busy' : ''}"></span></button>`).join('')}
-      </div>`).join('')
+        <div class="prow ${g.path === here ? 'here' : ''}">
+          <button class="pname" data-fold="${esc(g.path)}"><span class="ic">${ICON.folder}</span><span class="nm">${esc(g.name)}</span>${g.sessions.length ? `<span class="caret2 ${closed ? 'shut' : ''}">${ICON.tri}</span>` : ''}</button>
+          <button class="add" data-new="${esc(g.path)}" data-name="${esc(g.name)}" aria-label="New in ${esc(g.name)}">${ICON.plus}</button>
+        </div>
+        ${closed || !g.sessions.length ? '' : `<div class="tree">${g.sessions.map((s, i) => `
+          <div class="tw ${i === g.sessions.length - 1 ? 'last' : ''}"><i class="vl"></i><i class="el"></i>
+            <button class="trow ${s.id === current ? 'on' : ''} ${busy(s.id) ? 'work' : ''}" data-id="${esc(s.id)}">${ic(s.agent)}<span class="nm">${esc(AGENT[s.agent] || 'Terminal')}</span></button>
+          </div>`).join('')}</div>`}
+      </div>`
+    }).join('') : '<div class="empty">No projects yet</div>'
   }
   const drawer = $('drawer')
   function openSide() { drawSide(); drawer.hidden = false; requestAnimationFrame(() => drawer.classList.add('open')) }
@@ -58,9 +78,14 @@
   $('shade').onclick = closeSide
   $('projects').onclick = (e) => {
     const a = e.target.closest('[data-id]'); if (a) { closeSide(); return openSession(a.dataset.id) }
+    const f = e.target.closest('[data-fold]'); if (f) { const k = f.dataset.fold; shut.has(k) ? shut.delete(k) : shut.add(k); localStorage.setItem('mira-shut', JSON.stringify([...shut])); return drawSide() }
     const n = e.target.closest('[data-new]'); if (n) pickAgent(n.dataset.new, n.dataset.name)
   }
-  $('side-new').onclick = () => { const s = session(); const p = s && projectOf(s.cwd); p ? pickAgent(p.path, p.name) : pickProject() }
+  $('side-new').onclick = () => { const s = session(); const p = s && projectFor(s); p ? pickAgent(p.path, p.name) : pickProject() }
+  // a terminal in the project open now, or in the one chosen
+  const startIn = async (path, agent) => { try { const { id } = await api('/api/sessions', { project: path, agent }); closeSheet(); closeSide(); await load(); if (id) openSession(id) } catch (err) { closeSheet(); toast(err.message) } }
+  $('side-term').onclick = () => { const s = session(); const p = s && projectFor(s); p ? startIn(p.path, 'shell') : pickProject((path) => startIn(path, 'shell'), 'New terminal') }
+  $('side-fold').onclick = () => { fold = !fold; localStorage.setItem('mira-fold', fold ? '1' : '0'); drawSide() }
   // a swipe from the left edge opens it, a swipe to the left closes it
   let sx = null, sy = 0
   addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = (drawer.hidden && t.clientX < 28) || !drawer.hidden ? t.clientX : null; sy = t.clientY }, { passive: true })
@@ -75,16 +100,16 @@
   const sheet = (title, sub, html, onclick) => { $('sheet-title').textContent = title; $('sheet-sub').textContent = sub; $('sheet-body').innerHTML = html; $('sheet-body').onclick = onclick; $('sheet').hidden = false }
   const closeSheet = () => { $('sheet').hidden = true }
   $('sheet').onclick = (e) => { if (e.target.closest('[data-close]')) closeSheet() }
-  function pickProject() {
-    sheet('New agent', 'Choose a project', `<div class="choices">${state.projects.map((p) => `<button class="choice" data-path="${esc(p.path)}" data-name="${esc(p.name)}"><span class="grow">${esc(p.name)}</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>`).join('')}</div>`,
-      (e) => { const b = e.target.closest('[data-path]'); if (b) pickAgent(b.dataset.path, b.dataset.name) })
+  function pickProject(then, title = 'New agent') {
+    sheet(title, 'Choose a project', `<div class="choices">${state.projects.map((p) => `<button class="choice" data-path="${esc(p.path)}" data-name="${esc(p.name)}"><span class="grow">${esc(p.name)}</span><svg viewBox="0 0 24 24" class="chev"><path d="M9 6l6 6-6 6"/></svg></button>`).join('')}</div>`,
+      (e) => { const b = e.target.closest('[data-path]'); if (b) (then ? then(b.dataset.path) : pickAgent(b.dataset.path, b.dataset.name)) })
   }
   function pickAgent(path, name) {
     closeSide()
     const agents = state.agents.filter((a) => a.id !== 'shell')
     sheet(name, `New on ${state.name}`,
-      `<div class="choices">${agents.map((a) => `<button class="choice" data-agent="${esc(a.id)}"><span class="logo">${logo(a.id)}</span><span class="grow">${esc(a.label)}</span></button>`).join('')}
-        <button class="choice" data-agent="shell"><span class="logo">${logo('shell')}</span><span class="grow">Terminal</span></button></div>
+      `<div class="choices">${agents.map((a) => `<button class="choice" data-agent="${esc(a.id)}"><span class="logo a-${esc(a.id)}">${logo(a.id)}</span><span class="grow">${esc(a.label)}</span></button>`).join('')}
+        <button class="choice" data-agent="shell"><span class="logo a-shell">${logo('shell')}</span><span class="grow">Terminal</span></button></div>
         ${state.tasks ? `<div class="choices gap"><button class="choice" data-tasks="1"><span class="logo"><svg viewBox="0 0 24 24" class="line"><path d="M5 12l4 4 10-10"/></svg></span><span class="grow">Tasks of ${esc(name)}</span></button></div>` : ''}`,
       async (e) => {
         if (e.target.closest('[data-tasks]')) return tasks(path)
@@ -94,10 +119,10 @@
         catch (err) { closeSheet(); toast(err.message) }
       })
   }
-  $('new').onclick = () => { const s = session(); const p = s && projectOf(s.cwd); p ? pickAgent(p.path, p.name) : pickProject() }
+  $('new').onclick = () => { const s = session(); const p = s && projectFor(s); p ? pickAgent(p.path, p.name) : pickProject() }
   $('head').onclick = () => {
     const s = session(); if (!s) return
-    const p = projectOf(s.cwd)
+    const p = projectFor(s)
     sheet(p ? p.name : base(s.cwd), `${AGENT[s.agent] || 'Terminal'} on ${state.name}`,
       `<div class="choices">
         ${s.chat ? `<button class="choice" data-do="view"><span class="grow">${viewOf(s) === 'chat' ? 'Show the terminal' : 'Show the conversation'}</span></button>` : ''}
@@ -117,13 +142,15 @@
   /* ---------- the main screen ---------- */
   function drawHead() {
     const s = session()
-    const p = s && projectOf(s.cwd)
+    const p = s && projectFor(s)
     $('title').textContent = s ? (p ? p.name : base(s.cwd)) : state.name
     $('sub').innerHTML = s ? `<span class="dot ${busy(s.id) ? 'busy' : ''}"></span>${esc(AGENT[s.agent] || 'Terminal')} · ${busy(s.id) ? 'Working…' : 'Waiting for you'}` : ''
     $('view').hidden = !s || !s.chat
     $('view').innerHTML = viewOf(s) === 'chat'
       ? '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>'
       : '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>'
+    // as on the computer : Claude's box (and the others), ChatGPT's pill for Codex, Gemini's pill
+    $('box').className = `box ${s && (s.agent === 'codex' || s.agent === 'gemini') ? 'round' : 'card'} ${s?.agent === 'claude' ? 'claude' : ''}`
     $('view').setAttribute('aria-label', viewOf(s) === 'chat' ? 'Show the terminal' : 'Show the conversation')
     $('msg').placeholder = s ? `Message ${AGENT[s.agent] || 'the terminal'}` : 'Message'
   }
@@ -181,13 +208,24 @@
   }
   let resizing
   const refit = () => { const s = session(); if (!s || viewOf(s) !== 'term' || !opened) return; clearTimeout(resizing); resizing = setTimeout(() => { fit.fit(); send({ t: 'resize', id: s.id, cols: term.cols, rows: term.rows }) }, 120) }
-  addEventListener('resize', refit); visualViewport?.addEventListener('resize', () => { refit(); keepBottom() })
+  // the keyboard : on an iPhone it covers the page instead of making it shorter, so the app follows the visible part
+  // (the box and its send button stay just above the keyboard)
+  const fitView = () => {
+    const v = window.visualViewport; if (!v) return
+    const root = document.documentElement.style
+    root.setProperty('--vvh', `${v.height}px`); root.setProperty('--vvy', `${v.offsetTop}px`)
+  }
+  addEventListener('resize', refit)
+  visualViewport?.addEventListener('resize', () => { fitView(); refit(); keepBottom() })
+  visualViewport?.addEventListener('scroll', fitView)
+  fitView()
   term.onData((d) => { if (current) send({ t: 'input', id: current, data: d }) })
 
   function openSession(id) {
     if (current && current !== id) send({ t: 'detach' })
     current = id; localStorage.setItem('mira-current', id)
-    chat = { v: '', messages: [] }; pending = []; folded = new Set()
+    const was = state.sessions.find((x) => x.id === id)
+    chat = { v: '', messages: was?.screen ? MIRA_SCREEN.flat(kept('screen', id)) : [] }; pending = []; folded = new Set()
     drawSide(); drawMain(); drawThread()
     requestAnimationFrame(attach)
     poll(true)
@@ -207,6 +245,7 @@
     if (!s || viewOf(s) !== 'chat' || document.hidden) return
     if (!now) { timer = setTimeout(() => poll(true), busy(s.id) || pending.length ? 1200 : 4000); return }
     try {
+      if (s.screen) { await readScreen(s); return poll(false) }
       const r = await api(`/api/chat?id=${encodeURIComponent(s.id)}&v=${encodeURIComponent(chat.v)}`)
       if (s.id === current && r.supported && !r.same) {
         chat = { v: r.v, messages: r.messages }
@@ -219,6 +258,27 @@
     poll(false)
   }
   const pollSoon = () => { clearTimeout(timer); timer = setTimeout(() => poll(true), 300) }
+
+  /* the agents that write no conversation a phone can read : it is read from their screen (screen.js), the same for all.
+     What was read is kept on the phone, with what was sent from it. */
+  const kept = (k, id) => { try { return JSON.parse(localStorage.getItem(`mira-${k}-${id}`) || '[]') } catch { return [] } }
+  const keep = (k, id, v) => { try { localStorage.setItem(`mira-${k}-${id}`, JSON.stringify(v)) } catch { /* full : kept for now only */ } }
+  let shadow = null
+  async function readScreen(s) {
+    const r = await api(`/api/screen?id=${encodeURIComponent(s.id)}&v=${encodeURIComponent(chat.v)}`)
+    if (s.id !== current || r.same) return
+    if (!shadow) shadow = new Terminal({ cols: r.cols, rows: r.rows, scrollback: 4000, allowProposedApi: true })
+    shadow.reset(); shadow.resize(Math.max(20, r.cols), Math.max(5, r.rows))
+    await new Promise((done) => shadow.write(r.data, done))
+    if (s.id !== current) return
+    const seen = MIRA_SCREEN.read(shadow, kept('sent', s.id))
+    const turns = MIRA_SCREEN.merge(kept('screen', s.id), seen)
+    keep('screen', s.id, turns)
+    chat = { v: r.v, messages: MIRA_SCREEN.flat(turns), menu: seen.menu }
+    const said = new Set(chat.messages.filter((m) => m.r === 'user').map((m) => m.t.trim().toLowerCase()))
+    pending = pending.filter((p) => !said.has(p.trim().replace(/\s+/g, ' ').toLowerCase()))
+    drawThread()
+  }
 
   // a light Markdown : code blocks, inline code, bold, headings, lists, tables kept as written
   function md(text) {
@@ -264,9 +324,10 @@
       }
     }
     for (const p of pending) html.push(`<div class="me pending"><div class="bubble">${esc(p)}</div></div>`)
-    if (busy(s.id)) html.push('<div class="typing"><i></i><i></i><i></i></div>')
+    if (chat.menu && !busy(s.id) && !pending.length) html.push(`<div class="ask"><div>${esc(AGENT[s.agent])} asks you to choose.</div><div class="ask-col">${chat.menu.map((o) => `<button data-pick="${esc(o.n)}">${esc(o.n)}. ${esc(o.t)}</button>`).join('')}</div><div class="ask-row"><button data-do="term">See the terminal</button></div></div>`)
+    else if (busy(s.id)) html.push('<div class="typing"><i></i><i></i><i></i></div>')
     // it stopped after a step, without a word : it may be waiting for an answer in its terminal (a permission, a choice)
-    else if (msgs.length && msgs[msgs.length - 1].r === 'step' && !pending.length) html.push(`<div class="ask"><div>${esc(AGENT[s.agent])} may be waiting for your answer.</div><div class="ask-row"><button data-key="enter">Yes</button><button data-key="esc">No</button><button data-do="term">See the terminal</button></div></div>`)
+    else if (!s.screen && msgs.length && msgs[msgs.length - 1].r === 'step' && !pending.length) html.push(`<div class="ask"><div>${esc(AGENT[s.agent])} may be waiting for your answer.</div><div class="ask-row"><button data-key="enter">Yes</button><button data-key="esc">No</button><button data-do="term">See the terminal</button></div></div>`)
     if (!msgs.length && !pending.length && !busy(s.id)) html.push(`<div class="hello">${logo(s.agent)}<div>Write to ${esc(AGENT[s.agent])} below.</div></div>`)
     $('thread').innerHTML = html.join('')
     if (stick) keepBottom()
@@ -274,6 +335,7 @@
   $('thread').onclick = (e) => {
     const f = e.target.closest('[data-fold]')
     if (f) { const k = `o${f.dataset.fold}`; folded.has(k) ? folded.delete(k) : folded.add(k); drawThread(); return }
+    const o = e.target.closest('[data-pick]'); if (o) { send({ t: 'input', id: current, data: o.dataset.pick }); chat.menu = null; drawThread(); pollSoon(); return }
     const k = e.target.closest('[data-key]'); if (k) { send({ t: 'input', id: current, data: k.dataset.key === 'enter' ? '\r' : '\x1b' }); pollSoon(); return }
     if (e.target.closest('[data-do="term"]')) toggleView()
   }
@@ -283,7 +345,8 @@
   $('keys-toggle').onclick = () => { $('keys').hidden = !$('keys').hidden; $('keys-toggle').classList.toggle('on', !$('keys').hidden); refit() }
   $('keys').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b && current) { send({ t: 'input', id: current, data: KEYS[b.dataset.k] }); pollSoon() } }
   const msg = $('msg')
-  const grow = () => { msg.style.height = 'auto'; msg.style.height = `${Math.min(msg.scrollHeight, innerHeight * 0.35)}px`; $('send').classList.toggle('ready', !!msg.value.trim()) }
+  let one = 0   // the box's height with one line : a pill grows into a rounded box past it
+  const grow = () => { msg.style.height = 'auto'; msg.style.height = `${Math.min(msg.scrollHeight, innerHeight * 0.35)}px`; $('send').classList.toggle('ready', !!msg.value.trim()); one = one || msg.scrollHeight; $('box').classList.toggle('tall', msg.scrollHeight > one * 1.4) }
   msg.addEventListener('input', grow)
   $('box').onsubmit = (e) => {
     e.preventDefault()
@@ -291,6 +354,7 @@
     // pasted as one block (bracketed paste), so an agent takes several lines as one message, then sent
     if (text) send({ t: 'input', id: current, data: text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text })
     setTimeout(() => send({ t: 'input', id: current, data: '\r' }), text ? 60 : 0)
+    if (text) keep('sent', current, [...kept('sent', current), text].slice(-40))
     if (text && viewOf(session()) === 'chat') { pending.push(text); drawThread(); keepBottom(); pollSoon() }
     msg.value = ''; grow()
   }

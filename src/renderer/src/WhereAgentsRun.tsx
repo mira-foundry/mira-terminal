@@ -2,7 +2,7 @@
    choice : keep this computer awake, use Mira from a phone, run agents on a server. The same pieces show in
    Settings › Phone & servers. */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Cloud, Coffee, Laptop, Plus, Smartphone, X } from 'lucide-react'
+import { ChevronRight, Cloud, Coffee, Laptop, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
 import type { Settings } from '../../preload'
 import { isMac } from './platform'
 
@@ -59,14 +59,16 @@ export function useServers(fast: boolean) {
 }
 
 export const stateLabel = (v?: string) => (v === 'running' ? 'Running' : v === 'stopped' ? 'Stopped' : v === 'unreachable' ? 'Out of reach' : 'Checking…')
+// one line of the panel, like the other status bar panels
+const row = 'flex h-9 items-center gap-2.5 rounded-sm px-2.5 hover:bg-surface-1'
 const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
 
 /* one server : its state, how full it is, and a click to manage it */
 export function ServerRow({ s, state, usage, onManage }: { s: Srv; state?: string; usage?: Usage; onManage: () => void }) {
   return (
-    <button onClick={onManage} className="flex h-9 w-full items-center gap-2.5 rounded-sm px-2 text-left hover:bg-surface-3" title={s.ssh}>
+    <button onClick={onManage} className="flex h-9 w-full items-center gap-2.5 rounded-sm px-2.5 text-left hover:bg-surface-1" title={s.ssh}>
       <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot(state)}`} />
-      <span className="min-w-0 flex-1 truncate text-text">{s.name}</span>
+      <span className="min-w-0 flex-1 truncate text-text-2">{s.name}</span>
       {state === 'running' && usage ? <span className="text-meta text-text-3"><Gauge u={usage} wide /></span> : <span className="text-meta text-text-3">{stateLabel(state)}</span>}
       <ChevronRight size={13} className="shrink-0 text-text-3" />
     </button>
@@ -123,63 +125,60 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
         {up && usage[up.id] && <Gauge u={usage[up.id]} />}
       </button>
       {open && (
-        <div className="absolute right-0 bottom-7 z-40 w-[360px] rounded-md border border-line-strong bg-surface-2 text-body shadow-[var(--mira-shadow-float)]">
-          {/* where they run now, said once */}
-          <div className="flex items-start gap-3 border-b border-line p-3">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-sm bg-surface-3 text-text-2">{up ? <Cloud size={15} /> : <Laptop size={15} />}</span>
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-text">{up ? `On this ${COMPUTER} and on ${up.name}` : `On this ${COMPUTER}`}</div>
-              <div className="text-meta text-text-3">{agents} agent{agents === 1 ? '' : 's'} open here. {up ? `${up.name} keeps its agents working while this ${COMPUTER} is closed.` : `They stop if this ${COMPUTER} sleeps or is closed.`}</div>
-            </div>
-            <button onClick={() => setOpen(false)} className="grid h-6 w-6 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text" aria-label="Close"><X size={13} /></button>
+        <div className="absolute right-0 bottom-7 z-40 w-80 rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
+          {/* where they run now */}
+          <div className="flex items-center gap-2 px-2.5 pt-2 pb-1">
+            <span className="mira-label">{up ? `This ${COMPUTER} and ${up.name}` : `This ${COMPUTER}`}</span>
+            <span className="ml-auto text-meta text-text-3 tnum" title={up ? `${up.name} keeps its agents working while this ${COMPUTER} is closed.` : `Agents stop if this ${COMPUTER} sleeps or is closed.`}>{agents} agent{agents === 1 ? '' : 's'}</span>
           </div>
 
-          {/* keep awake */}
-          <div className="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
-            <Coffee size={14} className="shrink-0 text-text-2" />
-            <span className="flex-1 text-text">Keep awake</span>
-            <span className="flex rounded-sm border border-line-strong p-0.5">
+          <div className={row}>
+            <Coffee size={14} className="shrink-0 text-text-3" />
+            <span className="flex-1 text-text-2">Keep awake</span>
+            <span className="flex rounded-sm border border-line p-0.5">
               {([['off', 'Never'], ['agents', 'With agents'], ['always', 'Always']] as const).map(([v, t]) => (
-                <button key={v} onClick={() => set({ keepAwake: v })} className={`h-6 rounded-xs px-2 text-meta ${awake === v ? 'bg-surface-3 text-text' : 'text-text-3 hover:text-text'}`}>{t}</button>
+                <button key={v} onClick={() => set({ keepAwake: v })} className={`h-5 rounded-xs px-1.5 text-meta ${awake === v ? 'bg-surface-2 text-text' : 'text-text-3 hover:text-text'}`}>{t}</button>
               ))}
             </span>
           </div>
 
-          {/* phone */}
-          <div className="border-b border-line px-3 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <Smartphone size={14} className="shrink-0 text-text-2" />
-              <span className="flex-1 text-text">Phone</span>
-              {st?.phoneAccess && <span className="text-meta text-text-3">{phones ? `${phones} connected` : 'Ready'}</span>}
-              <Switch on={!!st?.phoneAccess} set={(v) => { set({ phoneAccess: v }); setCodes(v) }} label="Phone access" />
-            </div>
-            <div className="mt-1 pl-6 text-meta text-text-3">Use Mira from your phone while this {COMPUTER} is on.</div>
+          <div className={row}>
+            <Smartphone size={14} className="shrink-0 text-text-3" />
+            <span className="flex-1 text-text-2" title={`Use Mira from your phone while this ${COMPUTER} is on.`}>Phone</span>
             {st?.phoneAccess && (
-              <div className="mt-2 pl-6">
-                {!codes && <button onClick={() => setCodes(true)} className="text-meta text-text hover:underline">Show the QR code</button>}
-                {codes && (
-                  <>
-                    {info?.error && <div className="mb-2 text-meta text-bad">{info.error}</div>}
-                    <QrCodes urls={info?.urls ?? []} />
-                    <div className="mt-2 text-meta text-text-3">Scan it with your phone&#39;s camera, then choose Add to Home Screen.</div>
-                  </>
-                )}
-              </div>
+              <button onClick={() => setCodes((c) => !c)} className={`flex h-6 items-center gap-1 rounded-xs px-1.5 text-meta hover:bg-surface-2 hover:text-text ${codes ? 'text-text' : 'text-text-3'}`}>
+                <QrCode size={12} />{phones ? `${phones} connected` : 'QR code'}
+              </button>
             )}
+            <Switch on={!!st?.phoneAccess} set={(v) => { set({ phoneAccess: v }); setCodes(v) }} label="Phone access" />
           </div>
-
-          {/* servers */}
-          <div className="px-3 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <Cloud size={14} className="shrink-0 text-text-2" />
-              <span className="flex-1 text-text">Servers</span>
-              <button onClick={go(onAddServer)} className="flex h-6 items-center gap-1 rounded-xs border border-line-strong px-2 text-meta text-text hover:bg-surface-3"><Plus size={12} />Add</button>
+          {st?.phoneAccess && codes && (
+            <div className="px-2.5 pt-1 pb-2.5 pl-8">
+              {info?.error && <div className="mb-2 text-meta text-bad">{info.error}</div>}
+              <QrCodes urls={info?.urls ?? []} />
+              <div className="mt-2 text-meta text-text-3">Scan with the camera, then Add to Home Screen</div>
             </div>
-            {!servers.length && <div className="mt-1 pl-6 text-meta text-text-3">A server you rent keeps your agents working while this {COMPUTER} is closed.</div>}
-            {servers.length > 0 && <div className="mt-1.5 pl-4">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={go(() => onManage({ id: x.id, name: x.name }))} />)}</div>}
-          </div>
+          )}
 
-          <button onClick={go(onSettings)} className="flex h-9 w-full items-center border-t border-line px-3 text-meta text-text-3 hover:text-text">Phone and server settings<ChevronRight size={12} className="ml-auto" /></button>
+          <div className="my-1 h-px bg-line" />
+          <div className="flex items-center px-2.5 pt-1 pb-1">
+            <span className="mira-label">Servers</span>
+            <button onClick={go(onAddServer)} className="ml-auto flex h-6 items-center gap-1 rounded-xs px-1.5 text-meta text-text-3 hover:bg-surface-2 hover:text-text"><Plus size={12} />Add</button>
+          </div>
+          {!servers.length && (
+            <button onClick={go(onAddServer)} className={`${row} w-full text-left`} title={`A server keeps your agents working while this ${COMPUTER} is closed.`}>
+              <Cloud size={14} className="shrink-0 text-text-3" />
+              <span className="flex-1 text-text-3">No server yet</span>
+            </button>
+          )}
+          {servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={go(() => onManage({ id: x.id, name: x.name }))} />)}
+
+          <div className="my-1 h-px bg-line" />
+          <button onClick={go(onSettings)} className={`${row} w-full text-left text-text-2 hover:text-text`}>
+            <Settings2 size={14} className="shrink-0 text-text-3" />
+            <span className="flex-1">Phone and server settings</span>
+            <ChevronRight size={13} className="text-text-3" />
+          </button>
         </div>
       )}
     </div>

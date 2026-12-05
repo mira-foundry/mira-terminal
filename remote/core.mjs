@@ -10,6 +10,7 @@
      chat(id)                       { v, messages } or null      the agent's conversation (transcripts.mjs)
      agents()                       [{ id, label }]  the agents a new session can start
      snapshot(id)                   what the terminal printed lately (raw), to draw it on the phone
+     size(id)                       its columns and rows, to read that output at the size it was printed
      write(id, data)                keys typed on the phone
      resize(id, cols, rows)         the phone's size, while it drives the terminal
      release(id)                    the phone let go : the computer takes its own size back
@@ -71,7 +72,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
       else { let p = '/index.html'; try { if (path !== '/') p = decodeURIComponent(path) } catch { /* a broken address : the app */ } file = resolve(webDir, '.' + p) }
       // only the app's own files : nothing outside its folder
       if (!file || (!path.startsWith('/vendor/') && !file.startsWith(resolve(webDir) + sep)) || !existsSync(file)) { res.writeHead(404); res.end(); return }
-      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': path === '/' || path.endsWith('.html') ? 'no-cache' : 'max-age=300' })
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' })
       res.end(readFileSync(file)); return
     }
     if (!ok(tokenOf(req, url))) { json(res, 401, { error: 'Pair this phone again: scan the QR code in Mira' }); return }
@@ -83,6 +84,15 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
         const r = adapter.chat ? adapter.chat(url.searchParams.get('id') ?? '') : null
         if (!r) return json(res, 200, { supported: false })
         return json(res, 200, r.v && r.v === url.searchParams.get('v') ? { supported: true, v: r.v, same: true } : { supported: true, ...r })
+      }
+      // the agent's screen as it printed it, with its size : the phone reads the conversation from it (every agent)
+      if (req.method === 'GET' && path === '/api/screen') {
+        const id = url.searchParams.get('id') ?? ''
+        const data = adapter.snapshot(id) ?? ''
+        const size = adapter.size ? adapter.size(id) : null
+        let h = 0; for (let i = Math.max(0, data.length - 256); i < data.length; i++) h = (h * 31 + data.charCodeAt(i)) | 0
+        const v = `${data.length}:${h}:${size?.cols ?? 0}x${size?.rows ?? 0}`
+        return json(res, 200, v === url.searchParams.get('v') ? { v, same: true } : { v, cols: size?.cols ?? 100, rows: size?.rows ?? 32, data })
       }
       if (req.method === 'GET' && path === '/api/tasks' && adapter.tasks) return json(res, 200, { tasks: adapter.tasks(url.searchParams.get('project') ?? '') })
       if (req.method === 'POST' && path === '/api/tasks/move' && adapter.moveTask) { const b = await readBody(req); return json(res, 200, { ok: adapter.moveTask(String(b.project), String(b.id), String(b.status)) }) }

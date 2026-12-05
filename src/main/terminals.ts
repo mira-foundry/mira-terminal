@@ -26,6 +26,7 @@ export const listenTerminals = {
 }
 export const allTerminals = (): { id: string; cwd: string; agent?: string; startedAt: number; session?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent, startedAt: t.startedAt, session: t.session }))
 export const terminalOutput = (id: string): string => terms.get(id)?.out ?? ''
+export const terminalSize = (id: string): { cols: number; rows: number } | null => { const p = terms.get(id)?.proc; return p ? { cols: p.cols, rows: p.rows } : null }
 export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data) }
 export function resizeTerminal(id: string, cols: number, rows: number): void { const t = terms.get(id); if (t && cols > 1 && rows > 1) try { t.proc.resize(cols | 0, rows | 0) } catch { /* exited */ } }
 /* the phone let go of a terminal : the window that owns it fits it to its pane again */

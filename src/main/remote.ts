@@ -14,7 +14,8 @@ import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
 import { listProjects } from './projects'
 import { AGENTS } from './agents'
-import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, writeTerminal } from './terminals'
+import { copiesHome } from './copies'
+import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, terminalSize, writeTerminal } from './terminals'
 
 type Running = { port: number; token: string; clients: () => number; stop: () => Promise<void> }
 let running: Running | null = null
@@ -27,14 +28,16 @@ const vendor = () => {
   const root = app.isPackaged ? join(process.resourcesPath, 'remote', 'vendor') : join(app.getAppPath(), 'node_modules', '@xterm')
   return { 'xterm.js': join(root, 'xterm', 'lib', 'xterm.js'), 'xterm.css': join(root, 'xterm', 'css', 'xterm.css'), 'addon-fit.js': join(root, 'addon-fit', 'lib', 'addon-fit.js') }
 }
-const projectOf = (cwd: string) => listProjects().find((p) => cwd === p.path || cwd.startsWith(p.path + sep))
+// an agent in its own copy of a project (copies.ts) works in a folder kept with Mira's data : it still belongs to that project
+const inProject = (cwd: string, path: string) => cwd === path || cwd.startsWith(path + sep) || cwd.startsWith(copiesHome(path) + sep)
+const projectOf = (cwd: string) => listProjects().find((p) => inProject(cwd, p.path))
 const labelOf = (agent?: string) => AGENTS.find((a) => a.id === agent)?.label ?? 'Terminal'
 
 const adapter = {
   name: () => hostname().replace(/\.local$/, ''),
   projects: () => listProjects().map((p) => ({ name: p.name, path: p.path })),
   agents: () => AGENTS.map((a) => ({ id: a.id, label: a.label })),
-  sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}`, chat: CHAT_AGENTS.includes(t.agent ?? '') })),
+  sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}`, chat: !!t.agent, screen: !CHAT_AGENTS.includes(t.agent ?? ''), project: projectOf(t.cwd)?.path })),
   // the agent's conversation, read from its own files (the account in use first)
   chat: (id: string) => {
     const t = allTerminals().find((x) => x.id === id)
@@ -42,6 +45,7 @@ const adapter = {
     return readChat({ key: id, agent: t.agent, cwd: t.cwd, session: t.session, startedAt: t.startedAt, dirs: { claude: [activeDir('claude')].filter(Boolean) as string[], codex: [activeDir('codex')].filter(Boolean) as string[] } })
   },
   snapshot: (id: string) => terminalOutput(id),
+  size: (id: string) => terminalSize(id),
   write: (id: string, data: string) => writeTerminal(id, data),
   resize: (id: string, cols: number, rows: number) => resizeTerminal(id, cols, rows),
   release: (id: string) => refitTerminal(id),
@@ -52,7 +56,7 @@ const adapter = {
     const before = new Set(allTerminals().map((t) => t.id))
     const done = (id: string) => { clearTimeout(timer); off(); resolve(id) }
     const off = listenTerminals.list(() => {
-      const t = allTerminals().find((x) => !before.has(x.id) && x.cwd === project && (x.agent ?? '') === agent)
+      const t = allTerminals().find((x) => !before.has(x.id) && inProject(x.cwd, project) && (x.agent ?? '') === agent)
       if (t) done(t.id)
     })
     const timer = setTimeout(() => { off(); reject(new Error('Mira did not start the agent : is it installed and signed in?')) }, 20000)
