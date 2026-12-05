@@ -1,8 +1,12 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { isVoiceKey, keyLabel, parseKey } from './voicekey'
+import { WhereAgentsRun } from './WhereAgentsRun'
+import { AddServer } from './AddServer'
+import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Coffee, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
+import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FileText, FileCode2, Search, Settings as Gear, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
+import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
 import { NoteView } from './NoteView'
 import { EditorView } from './EditorView'
@@ -31,6 +35,8 @@ import { isMac, kbd, shortcut } from './platform'
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+  /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
+  copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
   recap?: Exchange[]; prev?: Exchange[] }
 // where a dragged tab will land : a side of a pane, a side of the whole screen, or into a pane's tabs
@@ -69,6 +75,8 @@ export function App() {
   useEffect(() => { setParts([]); if (current) void window.mira.map.blocks(current.path).then((l) => setParts(l.map((b) => ({ id: b.id, label: b.label, kind: b.kind })))) }, [current?.id])
   // the pages of the sidebar's top : every project's to-do, the pull requests to review
   const [page, setPage] = useState<'todo' | 'reviews' | null>(null)
+  const [addServer, setAddServer] = useState(false)
+  const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
   const [todoFilter, setTodoFilter] = useState<TodoFilter>({})
   const [tasksBy, setTasksBy] = useState<Record<string, Task[]>>({})
   const [ideas, setIdeas] = useState<Idea[]>([])
@@ -132,11 +140,13 @@ export function App() {
           t = { ...t, prev: t.recap?.length ? t.recap : undefined }
           if (!t.agent) return { ...t, run: undefined }
           const root = sorted.find((p) => p.id === t.projectId)?.path
+          // its own copy of the project, if it is still there ; else it comes back in the project's folder
+          if (t.copy && !(t.cwd && (await window.mira.copies.status(t.cwd)))) t = { ...t, copy: undefined, cwd: root }
           // a Claude tab continues its own conversation ; without one (older tabs) or when off, it starts a new one
           const resume = s.resumeAgents && t.agent === 'claude' && !!t.session
           const session = t.agent === 'claude' ? (resume ? t.session : crypto.randomUUID()) : undefined
           // and comes back in the permission mode it was left in (switched with Shift+Tab)
-          const c = await window.mira.agents.command(t.agent, root, { id: session, resume, mode: t.mode })
+          const c = await window.mira.agents.command(t.agent!, root, { id: session, resume, mode: t.mode, copy: t.copy ? t.cwd : undefined })
           return { ...t, session, run: c?.command, yolo: c?.mode === 'yolo' }
         }))
         nextKey = Math.max(nextKey, ...back.map((t) => t.key + 1))
@@ -203,9 +213,11 @@ export function App() {
   // the command comes from the main process : agent path, permission flags from settings, extra arguments
   const addAgent = async (a: { id: string; label: string }, into?: string) => {
     const session = a.id === 'claude' ? crypto.randomUUID() : undefined
-    const c = await window.mira.agents.command(a.id, current?.path, { id: session })
+    // another agent already works in the project : this one gets its own copy of it (Settings, Agents)
+    const copy = current ? await window.mira.copies.prepare(current.path, a.id) : null
+    const c = await window.mira.agents.command(a.id, current?.path, { id: session, copy: copy?.cwd })
     if (!c) { say(`${a.label} is not installed`); return }
-    addTerm({ title: a.label, run: c.command, agent: a.id, session, yolo: c.mode === 'yolo' }, into)
+    addTerm({ title: a.label, run: c.command, agent: a.id, session, yolo: c.mode === 'yolo', ...(copy ? { cwd: copy.cwd, copy: true } : {}) }, into)
   }
   /* the phone : it starts an agent in a project (Mira opens the tab, the phone follows it), and lets go of a terminal
      it had sized to its screen (the tab fits its pane again) */
@@ -284,7 +296,8 @@ export function App() {
     const id = st?.defaultAgent ?? 'claude'
     const a = (await listAgents()).find((x) => x.id === id)
     const session = id === 'claude' ? crypto.randomUUID() : undefined
-    const c = a?.installed ? await window.mira.agents.command(id, current.path, { id: session }) : null
+    const copy = a?.installed ? await window.mira.copies.prepare(current.path, id) : null
+    const c = a?.installed ? await window.mira.agents.command(id, current.path, { id: session, copy: copy?.cwd }) : null
     if (!a || !c) { say(`${a?.label ?? 'The default agent'} is not installed`); return }
     let run = c.command
     if (id === 'claude') {
@@ -297,19 +310,20 @@ export function App() {
       ].filter(Boolean).join('\n')
       run += ` --append-system-prompt '${ctx.replace(/'/g, `'\\''`)}'`
     }
-    addTerm({ title: b.label, cwd: current.path, run, agent: id, session, yolo: c.mode === 'yolo', block })
+    addTerm({ title: b.label, cwd: copy?.cwd ?? current.path, copy: !!copy, run, agent: id, session, yolo: c.mode === 'yolo', block })
   }
   /* the default agent in its own tab of a project, told what to work on (nothing is sent : it waits for you) */
   const agentWith = async (p: ProjectInfo, ctx: string, opts: Partial<TermTab>, agentId?: string) => {
     const id = agentId || (st?.defaultAgent ?? 'claude')
     const a = (await listAgents()).find((x) => x.id === id)
     const session = id === 'claude' ? crypto.randomUUID() : undefined
-    const c = a?.installed ? await window.mira.agents.command(id, p.path, { id: session }) : null
+    const copy = a?.installed ? await window.mira.copies.prepare(p.path, id) : null
+    const c = a?.installed ? await window.mira.agents.command(id, p.path, { id: session, copy: copy?.cwd }) : null
     if (!a || !c) { say(`${a?.label ?? 'This agent'} is not installed`); return false }
     const run = id === 'claude' ? `${c.command} --append-system-prompt '${ctx.replace(/'/g, `'\\''`)}'` : c.command
     if (current?.id !== p.id) open(p)
     setPage(null)
-    addTerm({ cwd: p.path, run, agent: id, session, yolo: c.mode === 'yolo', ...opts }, undefined, p)
+    addTerm({ cwd: copy?.cwd ?? p.path, copy: !!copy, run, agent: id, session, yolo: c.mode === 'yolo', ...opts }, undefined, p)
     return true
   }
   /* a task started from the Tasks page : its own tab, the task and its part as context, the task moves to In progress */
@@ -823,9 +837,9 @@ export function App() {
                 style={r ? { ...css(r, stripH(r)), opacity: panes.length > 1 && p?.id !== lay.focus ? 'calc(1 - var(--mira-inactive-dim, 0))' : undefined } : { inset: 0, visibility: 'hidden', pointerEvents: 'none' }}>
                 {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
-                  : <TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
                       previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined}
-                      onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} />}
+                      onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} /></div></div>}
               </div>
             )
           })}
@@ -889,11 +903,8 @@ export function App() {
         {st?.showUsage !== false && <UsageMeters />}
         <span className="ml-auto" />
         {/* no dots : what is on is said in white, what is off stays grey */}
-        {st?.showAwake !== false && <button className={`flex items-center gap-1.5 hover:text-text ${awake ? 'text-text' : ''}`} title={`Keep awake: ${awakeMode === 'off' ? 'off' : awakeMode === 'always' ? 'always' : 'while an agent tab is open'}. Click to change.`}
-          onClick={() => void window.mira.settings.set({ keepAwake: awakeMode === 'off' ? 'agents' : awakeMode === 'agents' ? 'always' : 'off' })}>
-          <Coffee size={12} />
-          {awakeMode === 'off' ? 'Sleep allowed' : awakeMode === 'always' ? 'Awake' : 'Awake with agents'}
-        </button>}
+        {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
+        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onRun={(command, title) => addTerm({ title, run: command })} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
         {!online && <span className="flex items-center gap-1.5 text-bad" title="This Mac has no network. Agents cannot reach their services until it is back."><WifiOff size={12} />Offline</span>}
@@ -904,6 +915,8 @@ export function App() {
           ? <button onClick={() => setUpdateAsk(true)} className="flex h-5 items-center gap-1.5 rounded-full bg-accent px-2 font-medium text-accent-text hover:bg-accent-hover"><ArrowUp size={12} strokeWidth={2.2} />Update to {update.version}</button>
           : <span className="tnum">{version ? `v${version}` : ''}</span>}
       </footer>
+      {manage && <ManageServer server={manage} projects={projects} onClose={() => setManage(null)} onRun={(command, title) => addTerm({ title, run: command })} />}
+      {addServer && <AddServer projects={projects} onClose={() => setAddServer(false)} onRun={(command, title) => addTerm({ title, run: command })} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (

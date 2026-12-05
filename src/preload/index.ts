@@ -78,9 +78,24 @@ const mira = {
     load: () => ipcRenderer.invoke('session:load') as Promise<unknown>,
     save: (state: unknown) => ipcRenderer.invoke('session:store', state) as Promise<boolean>
   },
+  // servers : machines where mira-serve keeps agents working while this computer is closed
+  servers: {
+    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; addedAt: number }[]>,
+    install: (ssh: string) => ipcRenderer.invoke('servers:install', ssh) as Promise<{ command?: string; error?: string }>,
+    connect: (ssh: string) => ipcRenderer.invoke('servers:connect', ssh) as Promise<{ server?: { id: string; name: string; ssh: string; agents: Record<string, boolean> }; error?: string }>,
+    status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
+    qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string }[]>,
+    remove: (id: string) => ipcRenderer.invoke('servers:remove', id) as Promise<boolean>,
+    shell: (id: string, run?: string) => ipcRenderer.invoke('servers:shell', id, run) as Promise<string | null>,
+    sendProject: (id: string, path: string) => ipcRenderer.invoke('servers:sendProject', id, path) as Promise<{ command?: string; error?: string }>,
+    details: (id: string) => ipcRenderer.invoke('servers:details', id) as Promise<{ error?: string; machine?: { cpus: number; load: number; memTotal: number; memAvailable: number; diskTotal: number; diskFree: number; agentsMem: number; sessions: number }; projects?: { path: string; name: string; bytes: number }[]; agents?: Record<string, boolean> }>,
+    localSizes: () => ipcRenderer.invoke('servers:localSizes') as Promise<Record<string, number>>,
+    usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number } | null>,
+    removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>
+  },
   // the phone : the addresses this computer serves Mira on, each with its QR code, and a new pairing code
   remote: {
-    info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string }[] }>,
+    info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string }[]; phones: number }>,
     reset: () => ipcRenderer.invoke('remote:reset') as Promise<boolean>
   },
   voice: {

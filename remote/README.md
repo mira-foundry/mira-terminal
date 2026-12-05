@@ -10,7 +10,11 @@ Mira Terminal on a server you rent: your coding agents keep working while your c
 - **Tailscale** on the server and on your phone, so the phone reaches the server privately from anywhere. Do not open the port to the internet.
 - The agents you want, installed and signed in on the server.
 
-## Install
+## The easy way: from Mira
+
+In Mira, click the status bar item that says where your agents run (bottom right), then **Add a server**. Give the server's SSH address: Mira sends mira-serve, installs Node.js if needed, keeps it running after a reboot, lists the agents it finds, and shows the QR code for your phone. Everything below is what it does, if you prefer to do it by hand.
+
+## Install by hand
 
 ```sh
 git clone https://github.com/mira-foundry/mira-terminal.git

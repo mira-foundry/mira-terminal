@@ -14,7 +14,7 @@ import { listProjects } from './projects'
 import { AGENTS } from './agents'
 import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, writeTerminal } from './terminals'
 
-type Running = { port: number; token: string; stop: () => Promise<void> }
+type Running = { port: number; token: string; clients: () => number; stop: () => Promise<void> }
 let running: Running | null = null
 let starting: Promise<void> | null = null
 let lastError = ''
@@ -67,7 +67,7 @@ async function follow(): Promise<void> {
   await stop()
   try {
     const r = await startRemote({ adapter, port: s.phonePort, token: s.phoneToken, webDir: webDir(), vendor: vendor() })
-    running = { port: r.port, token: s.phoneToken, stop: r.stop }; lastError = ''
+    running = { port: r.port, token: s.phoneToken, clients: r.clients, stop: r.stop }; lastError = ''
   } catch (e) { console.warn('phone server:', e); lastError = (e as NodeJS.ErrnoException)?.code === 'EADDRINUSE' ? `Port ${s.phonePort} is already used by another program` : String((e as Error)?.message ?? e) }
 }
 const refresh = () => { starting = (starting ?? Promise.resolve()).then(follow, follow); return starting }
@@ -80,7 +80,7 @@ export function registerRemote(): void {
     await starting
     const s = getSettings()
     const urls = running ? await Promise.all(addresses(running.port).map(async (u: { kind: string; name: string; url: string }) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.phoneToken}`, { margin: 1, width: 360 }) }))) : []
-    return { on: !!running, port: s.phonePort, error: lastError, urls }
+    return { on: !!running, port: s.phonePort, error: lastError, urls, phones: running?.clients() ?? 0 }
   })
   // a new token : every phone paired before must scan again
   ipcMain.handle('remote:reset', () => { applySettings({ phoneToken: newToken() }); return true })

@@ -120,6 +120,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
     server.listen(port, host, () => resolve({
       port,
       urls: addresses(port),
+      clients: () => wss.clients.size,
       stop: () => new Promise((done) => { for (const c of wss.clients) c.terminate(); server.close(() => done()) })
     }))
   })

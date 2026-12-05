@@ -99,8 +99,9 @@
         ]
       },
       {
-        "from": "remote/web",
-        "to": "remote/web"
+        "from": "remote",
+        "to": "remote",
+        "filter": ["core.mjs", "serve.mjs", "tasks.mjs", "package.json", "install.sh", "README.md", "web/**/*"]
       },
       {
         "from": "node_modules/@xterm/xterm",

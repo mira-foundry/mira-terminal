@@ -24,6 +24,7 @@ import { registerFiles } from './files'
 import { registerNetwork, earlyNetwork } from './network'
 import { registerVoice } from './voice'
 import { registerRemote } from './remote'
+import { registerServers } from './servers'
 import { registerAgentEvents } from './agentevents'
 import { registerDiagnostics } from './diagnostics'
 import { isUpdating, registerUpdates } from './updates'
@@ -140,6 +141,7 @@ app.whenReady().then(() => {
   registerNetwork()
   registerVoice()
   registerRemote()
+  registerServers()
   registerAgentEvents()
   registerTerminals()
   registerAgents()

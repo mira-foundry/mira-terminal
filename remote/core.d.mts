@@ -18,4 +18,4 @@ export type RemoteAdapter = {
 }
 export function newToken(): string
 export function addresses(port: number): RemoteUrl[]
-export function startRemote(o: { adapter: RemoteAdapter; port?: number; host?: string; token: string; webDir?: string; vendor?: Record<string, string> }): Promise<{ port: number; urls: RemoteUrl[]; stop(): Promise<void> }>
+export function startRemote(o: { adapter: RemoteAdapter; port?: number; host?: string; token: string; webDir?: string; vendor?: Record<string, string> }): Promise<{ port: number; urls: RemoteUrl[]; clients(): number; stop(): Promise<void> }>

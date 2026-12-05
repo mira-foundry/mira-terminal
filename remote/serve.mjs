@@ -46,6 +46,51 @@ if (cmd === 'add') {
 }
 if (cmd === 'reset') { conf.token = newToken(); save(conf); console.log('New pairing code. Phones must scan again.'); await printQr(); process.exit(0) }
 if (cmd === 'pair') { await printQr(); process.exit(0) }
+// for the Mira app (Add a server, Manage) : the addresses, the pairing code, the agents, and what the machine has room for
+if (cmd === 'info') {
+  const { execSync } = await import('node:child_process')
+  const { statfsSync } = await import('node:fs')
+  const { cpus, totalmem, freemem, loadavg } = await import('node:os')
+  const has = (c) => { try { execSync(`bash -lc 'command -v ${c}'`, { stdio: 'ignore' }); return true } catch { return false } }
+  const sh = (c) => { try { return execSync(c, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
+  let disk = { total: 0, free: 0 }
+  try { const f = statfsSync(homedir()); disk = { total: f.blocks * f.bsize, free: f.bavail * f.bsize } } catch { /* unknown */ }
+  // memory really free for programs (MemAvailable counts the cache the system gives back)
+  const avail = Number((sh('grep MemAvailable /proc/meminfo').match(/(\d+)/) ?? [])[1] ?? 0) * 1024 || freemem()
+  // what the agents running now take : the memory of every program started by the running mira-serve (not this command)
+  const tree = sh('ps -eo pid=,ppid=,rss=,args=').trim().split('\n').map((l) => { const m = l.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/); return m ? { pid: +m[1], ppid: +m[2], rss: +m[3] * 1024, args: m[4] } : null }).filter(Boolean)
+  const servers = tree.filter((t) => t.pid !== process.pid && /serve\.mjs(\s|$)/.test(t.args) && !/serve\.mjs\s+\w/.test(t.args)).map((t) => t.pid)
+  const under = new Set(servers)
+  for (let grew = true; grew;) { grew = false; for (const t of tree) if (under.has(t.ppid) && !under.has(t.pid)) { under.add(t.pid); grew = true } }
+  const agentsMem = tree.filter((t) => under.has(t.pid) && !servers.includes(t.pid)).reduce((a, t) => a + t.rss, 0)
+  const sessions = tree.filter((t) => servers.includes(t.ppid)).length
+  const projects = conf.projects.filter((p) => existsSync(p)).map((p) => ({ path: p, name: basename(p), bytes: Number((sh(`du -sk ${JSON.stringify(p)}`).match(/^(\d+)/) ?? [])[1] ?? 0) * 1024 }))
+  console.log(JSON.stringify({
+    name: hostname(), port, token: conf.token, urls: addresses(port), projects,
+    agents: { claude: has('claude'), codex: has('codex'), gemini: has('gemini'), cursor: has('cursor-agent'), copilot: has('copilot'), grok: has('grok') },
+    machine: { cpus: cpus().length, load: loadavg()[0], memTotal: totalmem(), memAvailable: avail, diskTotal: disk.total, diskFree: disk.free, agentsMem, sessions }
+  }))
+  process.exit(0)
+}
+// for the Mira app's live gauge : how full the machine is now, in percent (light : no folder sizes)
+if (cmd === 'usage') {
+  const { statfsSync } = await import('node:fs')
+  const { cpus, totalmem, freemem, loadavg } = await import('node:os')
+  let avail = freemem()
+  try { avail = Number(readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s+(\d+)/)[1]) * 1024 } catch { /* not Linux */ }
+  let disk = 0
+  try { const f = statfsSync(homedir()); disk = 1 - f.bavail / f.blocks } catch { /* unknown */ }
+  const pct = (x) => Math.max(0, Math.min(100, Math.round(x * 100)))
+  console.log(JSON.stringify({ memory: pct(1 - avail / totalmem()), disk: pct(disk), cpu: pct(loadavg()[0] / cpus().length) }))
+  process.exit(0)
+}
+// a project taken off the server : out of the list, and its folder deleted if asked (only inside ~/projects)
+if (cmd === 'remove') {
+  const p = resolve(process.argv[3] ?? '')
+  conf.projects = conf.projects.filter((x) => x !== p); save(conf)
+  if (process.argv.includes('--delete') && p.startsWith(join(homedir(), 'projects') + '/') && existsSync(p)) { const { rmSync } = await import('node:fs'); rmSync(p, { recursive: true, force: true }) }
+  console.log(`Project removed: ${p}`); process.exit(0)
+}
 
 /* the agents a session can start, run in a login shell so they find their install ; the shell stays after them */
 const AGENTS = [
