@@ -162,6 +162,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      # the two Mac builds each upload their own latest-mac.yml, and the last one wins : the feed then lists one kind of Mac
+      # only, and the others never hear of the new version. One feed for both, written from the files of the release
+      - name: One update feed for Apple silicon and Intel
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          mkdir -p feed && cd feed
+          gh release download "v$v" -p 'Mira-Terminal-macos-*.zip' -p 'Mira-Terminal-macos-*.dmg'
+          python3 - "$v" <<'PY'
+          import base64, datetime, glob, hashlib, os, sys
+          files = sorted(glob.glob('Mira-Terminal-macos-*.zip')) + sorted(glob.glob('Mira-Terminal-macos-*.dmg'))
+          assert any('arm64' in f for f in files) and any('x64' in f for f in files), files
+          sha = lambda f: base64.b64encode(hashlib.sha512(open(f, 'rb').read()).digest()).decode()
+          out = [f'version: {sys.argv[1]}', 'files:']
+          for f in files: out += [f'  - url: {f}', f'    sha512: {sha(f)}', f'    size: {os.path.getsize(f)}']
+          z = files[0]
+          out += [f'path: {z}', f'sha512: {sha(z)}', f"releaseDate: '{datetime.datetime.now(datetime.timezone.utc).isoformat()}'"]
+          open('latest-mac.yml', 'w').write('\n'.join(out) + '\n')
+          PY
+          cat latest-mac.yml
+          gh release upload "v$v" latest-mac.yml --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Write the notes and publish the release
         run: |
           v="${{ needs.version.outputs.version }}"
