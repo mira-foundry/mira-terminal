@@ -9,7 +9,9 @@ import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
 import { accountEnv, activeDir, claudeKeychainService } from './accounts'
 import { hookCmd } from './agentevents'
-import { boardHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
+import { boardHookCmd, boardToolHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
+import { copyAt, copyRules, copyHookCmd, copyToolHookCmd } from './copies'
+import { geminiEnv, notesRule, writeRulesFile } from './agentrules'
 import { MIRA_COAUTHOR } from './githooks'
 import { posixShell, isMac } from './platform'
 
@@ -19,17 +21,21 @@ export const AGENTS = [
   { id: 'gemini', label: 'Gemini CLI', cmd: 'gemini' },
   { id: 'cursor', label: 'Cursor CLI', cmd: 'cursor-agent' },
   { id: 'copilot', label: 'Copilot CLI', cmd: 'copilot' },
-  { id: 'grok', label: 'Grok CLI', cmd: 'grok' }
+  { id: 'grok', label: 'Grok CLI', cmd: 'grok' },
+  // Google's successor to Gemini CLI for personal Google accounts (Gemini CLI stopped serving them on 18 June 2026)
+  { id: 'antigravity', label: 'Antigravity CLI', cmd: 'agy' }
 ] as const
 
 // what each permission mode adds to an agent's command line (from each agent's own docs)
 const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'auto' | 'yolo', string[]>>> = {
   claude: { edits: ['--permission-mode', 'acceptEdits'], plan: ['--permission-mode', 'plan'], auto: ['--permission-mode', 'auto'], yolo: ['--dangerously-skip-permissions'] },
-  codex: { edits: ['--full-auto'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },
+  // Codex 0.174 dropped --full-auto : the same thing, written out (writes in the project, asks when it needs more)
+  codex: { edits: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },
   gemini: { edits: ['--approval-mode', 'auto_edit'], yolo: ['--yolo'] },
   cursor: { yolo: ['--force'] },
   copilot: { yolo: ['--allow-all-tools'] },
-  grok: { yolo: ['--always-approve'] }
+  grok: { yolo: ['--always-approve'] },
+  antigravity: { edits: ['--mode', 'accept-edits'], plan: ['--mode', 'plan'], auto: ['--mode', 'auto'], yolo: ['--dangerously-skip-permissions'] }
 }
 
 const sh = posixShell()
@@ -113,8 +119,8 @@ function usage(force = false): Promise<Usage[]> {
 
 /* The task tools for the agents that can't be given them at launch : written once in their own settings, on the user's click
    (Settings, Agents). Claude Code and Codex get them with each session, nothing written. */
-const BOARD_AGENTS = ['gemini', 'cursor', 'grok'] as const
-const jsonConf = (id: string) => (id === 'gemini' ? join(homedir(), '.gemini', 'settings.json') : join(homedir(), '.cursor', 'mcp.json'))
+const BOARD_AGENTS = ['gemini', 'cursor', 'grok', 'antigravity'] as const
+const jsonConf = (id: string) => (id === 'gemini' ? join(homedir(), '.gemini', 'settings.json') : id === 'antigravity' ? join(homedir(), '.gemini', 'config', 'mcp_config.json') : join(homedir(), '.cursor', 'mcp.json'))
 async function boardOn(id: string): Promise<boolean> {
   if (id === 'grok') return /^\s*\[mcp_servers\.(?:"mira-tasks"|mira-tasks)\]/m.test(await readFile(join(homedir(), '.grok', 'config.toml'), 'utf8').catch(() => ''))
   const j = await readFile(jsonConf(id), 'utf8').then(JSON.parse).catch(() => null)
@@ -163,7 +169,7 @@ export function registerAgents(): void {
   })
   ipcMain.handle('agents:usage', (_e, force?: boolean) => (getSettings().usageMeters ? usage(!!force) : []))
   // the command that starts an agent : its path, the permission flags chosen in settings, the extra arguments
-  ipcMain.handle('agents:command', async (_e, id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string }) => {
+  ipcMain.handle('agents:command', async (_e, id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string; copy?: string }) => {
     const a = AGENTS.find((x) => x.id === id)
     if (!a) return null
     const path = (await installed())[id]
@@ -182,6 +188,16 @@ export function registerAgents(): void {
     // the project's task board : the agent reads and updates it, and hears what changed on it (Settings, Agents)
     const board = st.taskBoard && !!root && isKnown(root)
     if (board) watchBoard(root!)
+    // an agent in its own copy of the project (src/main/copies.ts) is told where it works and how its work comes back
+    const copy = session?.copy ? await copyAt(session.copy) : null
+    // the folder it works in : its copy, or the project's own folder (where the work of the copies arrives)
+    const at = copy?.cwd ?? root
+    const rules = [board ? boardRules(root!) : '', copy ? copyRules(copy) : '', at && (copy || st.agentCopies) ? notesRule() : ''].filter(Boolean).join('\n\n')
+    // Gemini takes them through a settings file for its session, Cursor and Copilot through their rules file in the folder
+    const before = id === 'gemini' && rules ? geminiEnv(rules, board ? { root: root! } : null) : ''
+    if ((id === 'cursor' || id === 'copilot' || id === 'antigravity') && rules && at) await writeRulesFile(id, at, rules)
+    // the agent in the project's folder hears it too when a copy's work arrives there
+    const hear = !!copy || st.agentCopies
     if (id === 'claude') {
       // Claude Code settings for this session only : protections, and a light "made with Mira" kept with Claude's own line
       const own = await readFile(join(activeDir('claude') || join(homedir(), '.claude'), 'settings.json'), 'utf8').then(JSON.parse).catch(() => ({}))
@@ -201,20 +217,23 @@ export function registerAgents(): void {
       // would turn a finished tab into one that asks something
       const prompt = h('working')
       if (board) prompt[0].hooks.push({ type: 'command', command: boardHookCmd() })
-      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('working'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done') }
+      if (hear) prompt[0].hooks.push({ type: 'command', command: copyHookCmd() })
+      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('working'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done'),
+        ...(board || hear ? { PostToolUse: [{ hooks: [...(board ? [{ type: 'command', command: boardToolHookCmd() }] : []), ...(hear ? [{ type: 'command', command: copyToolHookCmd() }] : [])] }] } : {}) }
       if (st.markCommits && own.attribution === undefined && own.includeCoAuthoredBy === undefined) {
         cfg.attribution = { commit: `Made with Mira Terminal and Claude Code\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n${MIRA_COAUTHOR}`, pr: 'Made with [Mira Terminal](https://github.com/mira-foundry/mira-terminal) and Claude Code' }
       }
       if (Object.keys(cfg).length) extra.push('--settings', q(JSON.stringify(cfg)))
-      if (board) extra.push('--append-system-prompt', q(boardRules(root!)), '--mcp-config', q(JSON.stringify({ mcpServers: { 'mira-tasks': boardServerSpec('claude', root) } })))
+      if (rules) extra.push('--append-system-prompt', q(rules))
+      if (board) extra.push('--mcp-config', q(JSON.stringify({ mcpServers: { 'mira-tasks': boardServerSpec('claude', root) } })))
     }
+    if (id === 'codex' && rules) extra.push('-c', q(`developer_instructions=${JSON.stringify(rules)}`))
     if (id === 'codex' && board) {
       // its task tools run without asking : they only touch the project's own board
       const s = boardServerSpec('codex', root)
-      extra.push('-c', q(`developer_instructions=${JSON.stringify(boardRules(root!))}`),
-        '-c', q(`mcp_servers.mira_tasks={command=${JSON.stringify(s.command)},args=[${s.args.map((x) => JSON.stringify(x)).join(',')}],env={ELECTRON_RUN_AS_NODE="1"},default_tools_approval_mode="approve"}`))
+      extra.push('-c', q(`mcp_servers.mira_tasks={command=${JSON.stringify(s.command)},args=[${s.args.map((x) => JSON.stringify(x)).join(',')}],env={ELECTRON_RUN_AS_NODE="1"},default_tools_approval_mode="approve"}`))
     }
-    if (id === 'grok' && board) extra.push('--rules', q(boardRules(root!)))
+    if (id === 'grok' && rules) extra.push('--rules', q(rules))
     if (id === 'codex' && st.blockWritesOutside && mode === 'default') extra.push('--sandbox', 'workspace-write')
     // Codex calls its notify program when a turn is complete
     if (id === 'codex') extra.push('-c', q(`notify=["sh","-c",${JSON.stringify(hookCmd('done'))}]`))
@@ -232,6 +251,6 @@ export function registerAgents(): void {
     // settings file could put --dangerously-skip-permissions there
     const BYPASS = /(?:^|\s)(?:--dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--yolo|--force|--allow-all-tools|--always-approve|--permission-mode(?:=|\s+)bypassPermissions|--approval-mode(?:=|\s+)yolo)(?=\s|$)/gi
     const args = mode === 'yolo' ? conf?.args ?? '' : (conf?.args ?? '').replace(BYPASS, ' ').trim()
-    return { command: accountEnv(id) + [q(path), ...cont, ...flags, ...extra, ...model, args].filter(Boolean).join(' '), mode }
+    return { command: accountEnv(id) + before + [q(path), ...cont, ...flags, ...extra, ...model, args].filter(Boolean).join(' '), mode }
   })
 }

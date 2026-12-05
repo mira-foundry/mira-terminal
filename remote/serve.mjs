@@ -69,7 +69,7 @@ if (cmd === 'info') {
   const projects = conf.projects.filter((p) => existsSync(p)).map((p) => ({ path: p, name: basename(p), bytes: Number((sh(`du -sk ${JSON.stringify(p)}`).match(/^(\d+)/) ?? [])[1] ?? 0) * 1024 }))
   console.log(JSON.stringify({
     name: hostname(), port, token: conf.token, urls: addresses(port), projects,
-    agents: { claude: has('claude'), codex: has('codex'), gemini: has('gemini'), cursor: has('cursor-agent'), copilot: has('copilot'), grok: has('grok') },
+    agents: { claude: has('claude'), codex: has('codex'), gemini: has('gemini'), cursor: has('cursor-agent'), copilot: has('copilot'), grok: has('grok'), antigravity: has('agy') },
     machine: { cpus: cpus().length, load: loadavg()[0], memTotal: totalmem(), memAvailable: avail, diskTotal: disk.total, diskFree: disk.free, agentsMem, sessions }
   }))
   process.exit(0)
@@ -99,6 +99,7 @@ const AGENTS = [
   { id: 'claude', label: 'Claude Code', run: 'claude' }, { id: 'codex', label: 'Codex', run: 'codex' },
   { id: 'gemini', label: 'Gemini CLI', run: 'gemini' }, { id: 'cursor', label: 'Cursor', run: 'cursor-agent' },
   { id: 'copilot', label: 'Copilot', run: 'copilot' }, { id: 'grok', label: 'Grok', run: 'grok' },
+  { id: 'antigravity', label: 'Antigravity', run: 'agy' },
   { id: 'shell', label: 'Terminal', run: '' }
 ]
 const SHELL = process.env.SHELL || '/bin/bash'

@@ -29,13 +29,17 @@ const fontOf = (f?: string) => {
 }
 
 type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
+  /* the agent shows on screen that it works ("esc to interrupt", "esc to cancel") and when that goes away : for agents whose hooks
+     do not say it (Codex only says when it is done, Gemini, Cursor, Copilot and Grok say nothing) */
+  onWorking?: () => void
+  onTurnEnd?: () => void
   /* the last exchanges of this tab's previous session, written in the terminal when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
   /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void
   /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void }
 // the mode the agent's footer shows, as Mira's settings name it
 const MODE_KEY: Record<string, string> = { Ask: 'default', 'Accept edits': 'edits', Plan: 'plan', Auto: 'auto', Bypass: 'yolo' }
 
-export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, previous, onPreviousClose, onTurn, onMode }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, previous, onPreviousClose, onTurn, onMode }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
@@ -50,6 +54,12 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
   // the agent's input box is back and nothing says it works : its turn is over, even without its "done" (an interrupted turn sends none)
   const onIdleRef = useRef(onIdle)
   onIdleRef.current = onIdle
+  const onWorkingRef = useRef(onWorking)
+  onWorkingRef.current = onWorking
+  const onTurnEndRef = useRef(onTurnEnd)
+  onTurnEndRef.current = onTurnEnd
+  const wasWorking = useRef(false)
+  const endTimer = useRef(0)
   const onTurnRef = useRef(onTurn)
   onTurnRef.current = onTurn
   const onModeRef = useRef(onMode)
@@ -172,6 +182,8 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     // the bell : agents ring it when they finish or need you
     // after each redraw, read the agent's input box on screen : where it is, what is typed in it, where its caret is
     let raf = 0, missed = 0, retry = 0
+    // what agents show while they work : Claude and Codex "esc to interrupt", Gemini "esc to cancel", others "ctrl+c to cancel"
+    const BUSY = /esc to (interrupt|cancel)|ctrl\+c to (interrupt|cancel|stop)/i
     const FOOT = /shift\+tab|for shortcuts|\? for|auto mode|accept edits|plan mode|bypass permissions|\/effort|transcript saving|context left|esc to|ctrl\+|for agents|f2 to view|⚠|·\s+~|tokens|update available/i
     const findInput = () => {
       cancelAnimationFrame(raf)
@@ -208,8 +220,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
         // the agent's turn on screen : Claude and Codex show "esc to interrupt" while they work
         if (b.viewportY === b.baseY) {
           let working = false
-          for (let r = 0; r < rows && !working; r++) if (/esc to interrupt/i.test(line(r))) working = true
+          for (let r = 0; r < rows && !working; r++) if (BUSY.test(line(r))) working = true
           idleOnScreen.current = start >= 0 && !working
+          // a turn that starts : the tab shows the agent at work
+          if (working && !wasWorking.current) { clearTimeout(endTimer.current); endTimer.current = 0; onWorkingRef.current?.() }
+          // the turn ends once the sign stays away a moment (it blinks out between two steps of the same turn)
+          if (!working && wasWorking.current) endTimer.current = window.setTimeout(() => { endTimer.current = 0; if (!wasWorking.current) onTurnEndRef.current?.() }, 2500)
+          wasWorking.current = working
           if (idleOnScreen.current && !idleTimer.current) idleTimer.current = setTimeout(() => { idleTimer.current = 0; if (idleOnScreen.current) { onIdleRef.current?.(); const x = exchange(api.current?.id); if (x) onTurnRef.current?.(x) } }, 3000)
         }
         // the agent redraws its box in several steps (a paste, an image) : a box missing for an instant stays shown,

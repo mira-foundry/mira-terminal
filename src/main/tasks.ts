@@ -2,10 +2,11 @@
    Agents can read and edit the same file ; Mira watches it and shows their changes at once. */
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { isKnown } from './projects'
 import { eventsDir } from './agentevents'
 import { agentTerminals } from './terminals'
+import { copiesHome } from './copies'
 import { getSettings } from './settings'
 import { noLinks } from './safepath'
 
@@ -131,12 +132,22 @@ function tell(root: string, who: string): void {
   if (!lines.length) return
   const note = lines.map((l) => `- ${l} (by ${who})`).join('\n') + '\n'
   for (const a of agentTerminals()) {
-    if (a.cwd !== root && !a.cwd.startsWith(root + '/')) continue
-    try { appendFileSync(join(eventsDir(), `${a.id}.board`), note) } catch { /* the note is lost, the board itself is not */ }
+    // the agents in the project's folder, and those in its copies (src/main/copies.ts)
+    if (a.cwd !== root && !a.cwd.startsWith(root + '/') && !a.cwd.startsWith(copiesHome(root) + sep)) continue
+    try {
+      const f = join(eventsDir(), `${a.id}.board`)
+      appendFileSync(f, note)
+      // the same notes, ready for Claude's hook after each of its actions : it hears a change made while it works
+      const ctx = `Changes on this project's task board since you last heard: \n${readFileSync(f, 'utf8')}`
+      writeFileSync(f + '.tmp', JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ctx } }))
+      renameSync(f + '.tmp', f + '.json')
+    } catch { /* the note is lost, the board itself is not */ }
   }
 }
 // read by the hook : the notes waiting for this terminal, printed once
-export const boardHookCmd = () => `[ -n "$MIRA_PTY" ] && f="$MIRA_EVENTS/$MIRA_PTY.board" && [ -f "$f" ] && { echo "Changes on this project's task board (.miraterminal/tasks.json) since your last turn:"; cat "$f"; rm -f "$f"; } || true`
+export const boardHookCmd = () => `[ -n "$MIRA_PTY" ] && f="$MIRA_EVENTS/$MIRA_PTY.board" && [ -f "$f" ] && { echo "Changes on this project's task board (.miraterminal/tasks.json) since your last turn:"; cat "$f"; rm -f "$f" "$f.json"; } || true`
+// after each of Claude's actions : the changes made meanwhile, handed over as context (then cleared)
+export const boardToolHookCmd = () => `[ -n "$MIRA_PTY" ] && f="$MIRA_EVENTS/$MIRA_PTY.board" && [ -f "$f.json" ] && { cat "$f.json"; rm -f "$f" "$f.json"; } || true`
 
 /* what every agent Mira starts in a project is told about its board */
 export function boardRules(root: string): string {
@@ -144,7 +155,8 @@ export function boardRules(root: string): string {
   return [
     `Mira task board: this project's tasks are shared between you, the user (who sees them on Mira's board) and the other agents in this project. Use the mira-tasks tools for them (board_changes when you start on a request, then tasks_list, task_add, task_update). Only if those tools are missing, edit .miraterminal/tasks.json directly.`,
     `Statuses, in order: backlog, todo, progress, review, done (or canceled). When you start a task, set it to "progress". When it is built, set "review" and say in its description what the user should test.`,
-    `Set "done" only once the user has tested it and it is committed or shipped. Never commit or push only to finish a task.`,
+    `Before you start, look for a task that matches the request and work on that one rather than adding a new one.`,
+    `Set "done" when the user approves it: they say it works, or they approve the push or release that ships it; then set every task that push or release ships to "done", with a note naming the version or commit. Never commit or push only to finish a task.`,
     `When you notice work worth tracking (something left unfinished, not committed, a follow-up, a bug you saw), add a task and tell the user in one line.`,
     `Edit the file as JSON and keep its shape: {"version":1,"prefix":"${f.prefix}","next":N,"tasks":[...]}. A new task takes the id "${f.prefix}-N" and next becomes N+1.`,
     `Each task: id, title, description, status, priority (0 none, 1 urgent to 4 low), labels, part, parent, branch, agent, order, createdAt, updatedAt (milliseconds since 1970). Titles and descriptions in the user's language.`

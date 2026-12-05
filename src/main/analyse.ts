@@ -25,8 +25,9 @@ const CMD: Record<string, string> = {
   copilot: 'copilot --allow-all-tools -p "$(cat)"',
   grok: 'grok --always-approve --no-auto-update --output-format plain -p "$(cat)"',
   claude: `claude -p --settings '{"disableAllHooks":true}' --permission-mode acceptEdits --allowedTools 'Read Glob Grep Write Edit Bash(git ls-files:*) Bash(git log:*) Bash(${PYTHON}:*)' --output-format stream-json --include-partial-messages --verbose`,
-  codex: 'codex exec --full-auto -',
-  gemini: 'gemini --approval-mode auto_edit'
+  codex: 'codex exec --sandbox workspace-write -',
+  gemini: 'gemini --approval-mode auto_edit',
+  antigravity: 'agy --mode accept-edits -p "$(cat)"'
 }
 
 const running = new Map<string, { proc: ChildProcess; a: Analysis; stopped?: boolean; kill?: () => void }>()
@@ -80,8 +81,8 @@ function modelOf(agent: string): string {
 // the user's default agent when it can run headless, else the first one that can
 async function pickAgent(): Promise<string | null> {
   const first = getSettings().defaultAgent
-  const BIN: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent', copilot: 'copilot', grok: 'grok' }
-  for (const id of [first, 'claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok']) if (BIN[id] && await has(BIN[id])) return id
+  const BIN: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent', copilot: 'copilot', grok: 'grok', antigravity: 'agy' }
+  for (const id of [first, 'claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok', 'antigravity']) if (BIN[id] && await has(BIN[id])) return id
   return null
 }
 

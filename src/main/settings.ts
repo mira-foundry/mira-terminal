@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const AGENT_IDS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok'] as const
+const AGENT_IDS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok', 'antigravity'] as const
 export type PermissionMode = 'default' | 'edits' | 'plan' | 'yolo'
 type AgentMode = PermissionMode | 'inherit'
 
@@ -27,6 +27,11 @@ export const DEFAULTS = {
   markCommits: true,
   // agents read and update their project's task board ; Claude hears what changed on it at each message
   taskBoard: true,
+  // a second agent in a project works in its own copy (a git worktree), kept up to date with the main branch
+  agentCopies: true,
+  copiesFetch: true,
+  // when the agent of a copy finishes : its work merged into the main branch at once, or Mira asks first
+  copiesMerge: 'auto' as 'auto' | 'ask',
   // editor
   editorAutoSave: 'delay' as 'off' | 'delay' | 'focus',
   editorFontSize: 13,
@@ -161,6 +166,9 @@ function clean(raw: Record<string, unknown>): Settings {
     keepAwake: pick(raw.keepAwake, d.keepAwake, oneOf('off', 'agents', 'always')),
     markCommits: pick(raw.markCommits, d.markCommits, bool),
     taskBoard: pick(raw.taskBoard, d.taskBoard, bool),
+    agentCopies: pick(raw.agentCopies, d.agentCopies, bool),
+    copiesFetch: pick(raw.copiesFetch, d.copiesFetch, bool),
+    copiesMerge: pick(raw.copiesMerge, d.copiesMerge, oneOf('auto', 'ask')),
     defaultAgent: pick(raw.defaultAgent, d.defaultAgent, oneOf(...AGENT_IDS)),
     agentMode: pick(raw.agentMode, d.agentMode, oneOf('default', 'edits', 'plan', 'yolo')),
     blockWritesOutside: pick(raw.blockWritesOutside, d.blockWritesOutside, bool),

@@ -146,8 +146,9 @@ function call(name, a = {}) {
 const RULES = [
   `This project's tasks (${ROOT}) are shared between the user, who sees them on Mira's board, and every agent working in the project. Use these tools for them, not the file.`,
   'Call board_changes when you start on a request: the user or another agent may have added or moved tasks.',
+  'Before you start, call tasks_list and look for a task that matches the request: when one does, work on that task (move it, note it) rather than adding a new one.',
   'Statuses in order: backlog, todo, progress, review, done (or canceled). When you start a task, move it to progress. When it is built, move it to review and add a note saying what the user should test.',
-  'Move a task to done only once the user has tested it and it is committed or shipped. Never commit or push only to finish a task.',
+  'Move a task to done when the user approves it: they say it works, or they approve the push or release that ships it. Then move every task that push or release ships to done, with a note naming the version or commit. Never commit or push only to finish a task.',
   'When you notice work worth tracking (something left unfinished, not committed, a follow-up, a bug you saw), add a task and tell the user in one line.',
   "Write titles and notes in the language the project's rules ask for, else in the user's language."
 ].join('\n')

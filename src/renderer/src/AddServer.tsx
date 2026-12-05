@@ -5,7 +5,7 @@ import { Check, Cloud, X } from 'lucide-react'
 import type { ProjectInfo } from '../../preload'
 import { PrimaryButton, SecondaryButton } from './ui'
 
-const AGENTS: [string, string, string][] = [['claude', 'Claude Code', 'claude'], ['codex', 'Codex', 'codex'], ['gemini', 'Gemini CLI', 'gemini'], ['cursor', 'Cursor', 'cursor-agent'], ['copilot', 'Copilot', 'copilot'], ['grok', 'Grok', 'grok']]
+const AGENTS: [string, string, string][] = [['claude', 'Claude Code', 'claude'], ['codex', 'Codex', 'codex'], ['gemini', 'Gemini CLI', 'gemini'], ['cursor', 'Cursor', 'cursor-agent'], ['copilot', 'Copilot', 'copilot'], ['grok', 'Grok', 'grok'], ['antigravity', 'Antigravity', 'agy']]
 
 export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[]; onClose: () => void; onRun: (command: string, title: string) => void }) {
   const [step, setStep] = useState<'have' | 'get' | 'address' | 'installing' | 'done'>('have')

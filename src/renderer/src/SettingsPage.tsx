@@ -53,6 +53,9 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'agent-codex', section: 'agents', label: 'Codex', words: 'openai chatgpt' },
   { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex switch' },
   { id: 'taskBoard', section: 'agents', label: 'Agents follow the task board', words: 'tasks board todo review status coordination' },
+  { id: 'agentCopies', section: 'agents', label: 'Each agent in its own copy', words: 'worktree git branch copy parallel conflict merge isolate' },
+  { id: 'copiesMerge', section: 'agents', label: 'When an agent in a copy finishes', words: 'merge automatic ask main branch copy finished done' },
+  { id: 'copiesFetch', section: 'agents', label: 'Copies follow GitHub', words: 'fetch pull github remote origin pull request merged copy update' },
   { id: 'markCommits', section: 'agents', label: 'Mention Mira in agent commits', words: 'attribution commit pull request made with' },
   { id: 'shell', section: 'terminal', label: 'Shell', words: 'zsh bash fish' },
   { id: 'keepAwake', section: 'general', label: 'Keep the computer awake', words: 'sleep caffeinate battery' },
@@ -351,6 +354,9 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
               <Card>
                 {L('taskBoard', 'Agents follow the task board', 'Agents you start in a project read its tasks, move them as they work (in progress, then to review for you to test) and add the ones worth keeping. Several agents can work on it at once, and each task keeps its history. Claude Code and Codex get it with each session, from their next start.', <Toggle on={s.taskBoard} set={(v) => set({ taskBoard: v })} />)}
                 {s.taskBoard && <BoardAgents L={L} />}
+                {L('agentCopies', 'Each agent in its own copy', 'When an agent starts in a project where another one already works, it gets its own copy of the project (a git worktree, on its own branch), so they never write over each other. Mira keeps every copy up to date: when the main branch moves, each copy takes the new commits at once and its agent is told. A bar over the agent merges its work, or deletes the copy.', <Toggle on={s.agentCopies} set={(v) => set({ agentCopies: v })} />)}
+                {s.agentCopies && L('copiesMerge', 'When an agent in a copy finishes', 'Its committed work goes into the main branch, and every other copy takes it.', <Choice value={s.copiesMerge} options={[['auto', 'Merge into main'], ['ask', 'Ask me first']]} set={(v) => set({ copiesMerge: v as Settings['copiesMerge'] })} />)}
+                {s.agentCopies && L('copiesFetch', 'Copies follow GitHub', 'Every two minutes, Mira fetches the main branch of a project that has copies, with your own git sign-in. A pull request merged on GitHub then reaches this folder and every copy.', <Toggle on={s.copiesFetch} set={(v) => set({ copiesFetch: v })} />)}
                 {L('markCommits', 'Mention Mira in agent commits', 'Adds Made with Mira Terminal and the agent name to commits agents make from Mira, with Mira Terminal as co-author, and to Claude Code pull requests. The agent keeps its own mention. Never over your own attribution setting.', <Toggle on={s.markCommits} set={(v) => set({ markCommits: v })} />)}
               </Card>
               {agents.filter((a) => a.installed).map((a) => {
@@ -358,7 +364,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 const modes: [string, string][] = [['inherit', 'Same as all'], ['default', 'Ask first'], ['edits', 'Accept edits'], ...(a.id === 'claude' ? [['plan', 'Plan only'] as [string, string]] : []), ['yolo', 'Skip all prompts']]
                 return (
                   <Card key={a.id} id={`agent-${a.id}`} flash={flash} title={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}<span className="font-mono text-meta text-text-3">{a.path?.replace(/^\/Users\/[^/]+/, '~')}</span></span>}>
-                    {(a.id === 'claude' || a.id === 'codex') && <AgentAccounts agent={a.id} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />}
+                    <AgentAccounts agent={a.id} label={a.label} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />
                     <Line id="agent-mode" flash={flash} label="Permission mode" hint={c.mode === 'yolo' ? 'Runs commands and edits files without asking. Only in trusted projects.' : c.mode === 'inherit' ? 'Follows the permissions set for all agents.' : 'What this agent may do without asking you.'}>
                       <Choice value={c.mode} options={modes.filter(([v]) => v !== 'yolo' || !s.lockYolo)} danger="yolo" set={(v) => set({ agents: { [a.id]: { mode: v as Settings['agents'][string]['mode'] } } })} />
                     </Line>
@@ -581,7 +587,8 @@ const INSTALL: Record<string, string> = {
   gemini: 'npm install -g @google/gemini-cli',
   cursor: 'curl https://cursor.com/install -fsS | bash',
   copilot: 'npm install -g @github/copilot',
-  grok: 'curl -fsSL https://x.ai/cli/install.sh | bash'
+  grok: 'curl -fsSL https://x.ai/cli/install.sh | bash',
+  antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
 }
 
 /* jane•••@example.com */
@@ -778,21 +785,21 @@ function ColorField({ value, set }: { value: string; set: (v: string) => void })
 }
 
 /* an agent's accounts, inside its card : who is signed in, which one is used, add or sign out (the sign-in runs in a terminal) */
-function AgentAccounts({ agent, onRun }: { agent: 'claude' | 'codex'; onRun: (command: string, title: string) => void }) {
+function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; onRun: (command: string, title: string) => void }) {
   const hideEmail = !!useSettings()?.hideEmail
   const [list, setList] = useState<Account[]>([])
   const [asking, setAsking] = useState<string | null>(null)
   const load = () => void window.mira.accounts.list(agent).then(setList)
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t) }, [])
-  const signIn = (a: Account) => onRun(agent === 'claude' ? `CLAUDE_CONFIG_DIR='${a.dir}' claude auth login` : `CODEX_HOME='${a.dir}' codex login`, 'Sign in')
+  const signIn = (a: Account) => onRun(a.login, `${label} sign in`)
   return (
     <div data-set="accounts">
       <div className="flex min-h-12 items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="text-body text-text">Accounts</div>
-          <div className="mt-0.5 text-meta text-text-3">{agent === 'claude' ? 'Extra accounts share your plugins, skills, settings and MCP servers.' : 'Each account keeps its own sign-in.'}</div>
+          <div className="mt-0.5 text-meta text-text-3">{list[0]?.single ? `${label} keeps one sign-in, in this Mac's Keychain. To sign out, type /logout in it.` : 'Each account keeps its own sign-in. Extra accounts share your settings, plugins, skills and MCP servers.'}{agent === 'gemini' ? ' Google no longer lets personal Google accounts sign in to Gemini CLI: use a Gemini API key, or Antigravity CLI.' : ''}</div>
         </div>
-        <SecondaryButton onClick={async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${agent === 'claude' ? 'Claude' : 'Codex'} sign in`) }}>Add account</SecondaryButton>
+        {!list[0]?.single && <SecondaryButton onClick={async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${label} sign in`) }}>Add account</SecondaryButton>}
       </div>
       {/* an extra account shows once it is signed in ; Add account finishes an unfinished one */}
       {list.filter((a) => a.system || a.signedIn).map((a) => (
@@ -812,8 +819,8 @@ function AgentAccounts({ agent, onRun }: { agent: 'claude' | 'codex'; onRun: (co
               {a.active
                 ? <span className="flex h-7 items-center gap-1.5 rounded-sm border border-line-strong px-2.5 text-body text-text"><i className="h-1.5 w-1.5 rounded-full bg-ok" />In use</span>
                 : a.signedIn && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(load)}>Use</SecondaryButton>}
-              {!a.signedIn && !a.system && <SecondaryButton onClick={() => signIn(a)}>Sign in</SecondaryButton>}
-              {(a.signedIn || !a.system) && <button onClick={() => setAsking(a.id)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">{a.system ? 'Sign out' : 'Remove'}</button>}
+              {!a.signedIn && <SecondaryButton onClick={() => signIn(a)}>Sign in</SecondaryButton>}
+              {!a.single && (a.signedIn || !a.system) && <button onClick={() => setAsking(a.id)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">{a.system ? 'Sign out' : 'Remove'}</button>}
             </span>
           )}
         </div>
@@ -1008,7 +1015,7 @@ function TabsPreview() {
 }
 
 /* Gemini CLI, Cursor CLI and Grok CLI can't be given the task tools at launch : one switch each writes them in its own settings */
-const BOARD_LABEL: Record<string, string> = { gemini: 'Gemini CLI', cursor: 'Cursor CLI', grok: 'Grok CLI' }
+const BOARD_LABEL: Record<string, string> = { gemini: 'Gemini CLI', cursor: 'Cursor CLI', grok: 'Grok CLI', antigravity: 'Antigravity CLI' }
 function BoardAgents({ L }: { L: (id: string, label: string, hint: string | undefined, c: ReactNode) => ReactNode }) {
   const [list, setList] = useState<{ id: string; installed: boolean; on: boolean }[]>([])
   const [err, setErr] = useState<Record<string, string>>({})

@@ -65,7 +65,7 @@ fi
 sleep 2
 
 say "4/5  Agents"
-for a in claude codex gemini cursor-agent copilot grok; do
+for a in claude codex gemini cursor-agent copilot grok agy; do
   if bash -lc "command -v $a" >/dev/null 2>&1; then echo "  ✓ $a"; else echo "  · $a (not installed)"; fi
 done
 command -v tailscale >/dev/null && echo "  ✓ Tailscale" || echo "  · Tailscale (not installed: your phone reaches this server only on its network)"

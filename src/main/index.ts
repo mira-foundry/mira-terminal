@@ -11,6 +11,7 @@ import { registerMapServer, stopMapServer, cleanupMapServer } from './mapserver'
 import { registerAgents } from './agents'
 import { registerNotes } from './notes'
 import { registerTasks } from './tasks'
+import { registerCopies } from './copies'
 import { registerWork } from './work'
 import { registerComposer } from './composer'
 import { registerSettings, getSettings } from './settings'
@@ -147,6 +148,7 @@ app.whenReady().then(() => {
   registerAgents()
   registerNotes()
   registerTasks()
+  registerCopies()
   registerWork()
   registerComposer()
   registerProjects()

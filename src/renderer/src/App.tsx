@@ -51,7 +51,7 @@ const MAP_KEY = 0
 const TOP = 40, STRIP = 40
 
 // launches Claude Code with the prompt of a focused discussion (file kept in .miraterminal/sessions/)
-const AGENT_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok' }
+const AGENT_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
 const claudeWith = (file: string) => `claude "$(cat '${file.replace(/'/g, `'\\''`)}')"`
 
 export function App() {
@@ -554,7 +554,11 @@ export function App() {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return
     const t = tabs.find((x) => x.key === key)
+    // the same end told twice (its hook and its screen) : once is enough
+    if (kind === 'done' && t?.status === 'done') return
     if (kind === 'done') { const ex = exchange(pty); if (ex) addTurn(key, ex) }
+    // an agent in its own copy finished : its work goes into the main branch (or Mira asks, see Settings)
+    if (kind === 'done' && t?.copy && t.cwd) void window.mira.copies.finished(t.cwd)
     setTabs((x) => x.map((y) => (y.key === key ? { ...y, status: kind, seen: kind === 'working' || (key === active && document.hasFocus()), since: kind === 'working' ? (y.status === 'working' && y.since ? y.since : Date.now()) : y.since } : y)))
     // an agent working on a task finished its turn : the task waits for your review
     const tt = tabs.find((y) => y.key === key)
@@ -568,7 +572,7 @@ export function App() {
   useEffect(() => window.mira.onAgentEvent(agentEvent))
   /* an agent started by hand in a plain terminal (typing claude, codex…) : the tab takes its logo while it runs, and loses it when it quits */
   useEffect(() => {
-    const AGENT_OF: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', 'cursor-agent': 'cursor', copilot: 'copilot', grok: 'grok' }
+    const AGENT_OF: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', 'cursor-agent': 'cursor', copilot: 'copilot', grok: 'grok', agy: 'antigravity' }
     const look = async () => {
       const plain = tabs.filter((t) => !t.agent && !t.file && !t.note && ptys.current.has(t.key))
       if (!plain.length) return

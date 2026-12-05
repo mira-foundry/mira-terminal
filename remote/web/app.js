@@ -20,7 +20,7 @@
     if (r.status === 401) { localStorage.removeItem('mira-token'); unpaired(); throw new Error('unpaired') }
     const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j
   }
-  const AGENT = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', shell: 'Terminal' }
+  const AGENT = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity', shell: 'Terminal' }
   const base = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || p
   const logo = (id) => window.MIRA_ICONS?.[id] || window.MIRA_ICONS?.shell || ''
   let state = { name: 'Mira', projects: [], sessions: [], agents: [], tasks: false, working: [] }

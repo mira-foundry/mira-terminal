@@ -7,13 +7,14 @@ export type AgentUsage = { id: string; session: UsageWindow | null; weekly: Usag
 export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean }
 
 export type AgentConf = { show: boolean; mode: 'inherit' | 'default' | 'edits' | 'plan' | 'yolo'; args: string; model: string }
-export type Account = { id: string; agent: 'claude' | 'codex'; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean }
+export type Account = { id: string; agent: string; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean }
 export type Analysis = { state: 'idle' | 'running' | 'done' | 'error' | 'stopped'; placeholder: boolean; agent: string; step: string; phase: number; startedAt: number; error: string }
 export type TaskStatus = 'backlog' | 'todo' | 'progress' | 'review' | 'done' | 'canceled'
 export type Task = { id: string; title: string; description: string; status: TaskStatus; priority: 0 | 1 | 2 | 3 | 4; labels: string[]; part: string; parent: string; branch: string; order: number; createdAt: number; updatedAt: number; agent: string }
 export type Idea = { id: string; title: string; description: string; createdAt: number }
 export type Pull = { number: number; title: string; author: string; branch: string; url: string; draft: boolean; decision: string; updatedAt: string }
 export type Reviews = { state: 'ok' | 'nogh' | 'signedout' | 'nogithub' | 'error'; pulls: Pull[] }
+export type CopyInfo = { cwd: string; branch: string; base: string; root: string }
 export type Settings = {
   usageMeters: boolean; confirmPaste: boolean; lockYolo: boolean; hideEmail: boolean; gpu: boolean; protectSecrets: boolean; keepAwake: 'off' | 'agents' | 'always'
   defaultAgent: string; agentMode: 'default' | 'edits' | 'plan' | 'yolo'; blockWritesOutside: boolean; blockReadsOutside: boolean; askBeforeDelete: boolean
@@ -22,7 +23,7 @@ export type Settings = {
   restoreSession: boolean; resumeAgents: boolean; keepRecap: boolean; tabOrder: 'recent' | 'fixed'; openIn: 'Finder' | 'Visual Studio Code' | 'Cursor' | 'Zed' | 'Terminal' | 'iTerm'
   confirmCloseRunning: boolean; launchAtLogin: boolean; menuBarIcon: boolean; summonShortcut: 'off' | 'Alt+Space' | 'Control+`' | 'Command+Shift+Space'
   editorAutoSave: 'off' | 'delay' | 'focus'; editorFontSize: number; editorTabSize: number; editorWordWrap: boolean; editorMinimap: boolean; editorLineNumbers: boolean; editorWhitespace: boolean; showExplorer: boolean; rightPanel: 'off' | 'map' | 'files' | 'tasks'; rightWidth: number
-  markCommits: boolean; taskBoard: boolean; startPage: 'welcome' | 'last'; confirmQuit: boolean; newTerminalDir: 'project' | 'home'; shell: string
+  markCommits: boolean; taskBoard: boolean; agentCopies: boolean; copiesFetch: boolean; copiesMerge: 'auto' | 'ask'; startPage: 'welcome' | 'last'; confirmQuit: boolean; newTerminalDir: 'project' | 'home'; shell: string
   theme: 'system' | 'light' | 'mira' | 'dim' | 'contrast'; tint: 'none' | 'mint' | 'amber' | 'violet' | 'rose' | 'cyan' | 'custom'; tintColor: string; tintAmount: number
   fontSmoothing: boolean; scrollSpeed: number; scrollOnInput: boolean; hideMouse: boolean
   uiFont: 'Geist' | 'System' | 'Inter' | 'Atkinson Hyperlegible'; reduceMotion: boolean; showAppName: boolean
@@ -58,10 +59,10 @@ const mira = {
     write: (path: string, text: string) => ipcRenderer.invoke('files:write', path, text) as Promise<boolean>
   },
   accounts: {
-    list: (agent: 'claude' | 'codex') => ipcRenderer.invoke('accounts:list', agent) as Promise<Account[]>,
-    add: (agent: 'claude' | 'codex') => ipcRenderer.invoke('accounts:add', agent) as Promise<{ id: string; command: string } | null>,
-    use: (agent: 'claude' | 'codex', id: string) => ipcRenderer.invoke('accounts:use', agent, id) as Promise<boolean>,
-    remove: (agent: 'claude' | 'codex', id: string) => ipcRenderer.invoke('accounts:remove', agent, id) as Promise<boolean>
+    list: (agent: string) => ipcRenderer.invoke('accounts:list', agent) as Promise<Account[]>,
+    add: (agent: string) => ipcRenderer.invoke('accounts:add', agent) as Promise<{ id: string; command: string } | null>,
+    use: (agent: string, id: string) => ipcRenderer.invoke('accounts:use', agent, id) as Promise<boolean>,
+    remove: (agent: string, id: string) => ipcRenderer.invoke('accounts:remove', agent, id) as Promise<boolean>
   },
   customize: {
     list: (project?: string) => ipcRenderer.invoke('customize:list', project) as Promise<CustomItem[]>,
@@ -163,6 +164,20 @@ const mira = {
   },
   badge: (n: number) => ipcRenderer.invoke('app:badge', n) as Promise<boolean>,
   // the task tools for Gemini CLI, Cursor CLI and Grok CLI, written once in their own settings
+  // an agent's own copy of the project (a git worktree), kept up to date with the main branch (src/main/copies.ts)
+  copies: {
+    prepare: (root: string, agent: string) => ipcRenderer.invoke('copies:prepare', root, agent) as Promise<CopyInfo | null>,
+    status: (cwd: string) => ipcRenderer.invoke('copies:status', cwd) as Promise<(CopyInfo & { ahead: number; behind: number; dirty: boolean }) | null>,
+    merge: (cwd: string) => ipcRenderer.invoke('copies:merge', cwd) as Promise<{ ok: boolean; message: string }>,
+    discard: (cwd: string) => ipcRenderer.invoke('copies:discard', cwd) as Promise<{ ok: boolean; message: string }>,
+    follow: (cwd: string) => ipcRenderer.invoke('copies:follow', cwd) as Promise<void>,
+    finished: (cwd: string) => ipcRenderer.invoke('copies:finished', cwd) as Promise<void>,
+    onEvent: (fn: (e: { cwd: string; text: string; kind: 'updated' | 'conflict' | 'merged' | 'ready' }) => void) => {
+      const h = (_: unknown, e: { cwd: string; text: string; kind: 'updated' | 'conflict' | 'merged' | 'ready' }) => fn(e)
+      ipcRenderer.on('copies:event', h)
+      return () => { ipcRenderer.off('copies:event', h) }
+    }
+  },
   board: {
     agents: () => ipcRenderer.invoke('board:agents') as Promise<{ id: string; installed: boolean; on: boolean }[]>,
     set: (id: string, on: boolean) => ipcRenderer.invoke('board:set', id, on) as Promise<string>
@@ -206,7 +221,7 @@ const mira = {
     list: () => ipcRenderer.invoke('agents:list') as Promise<AgentInfo[]>,
     usage: (force?: boolean) => ipcRenderer.invoke('agents:usage', force) as Promise<AgentUsage[]>,
     mcp: () => ipcRenderer.invoke('agents:mcp') as Promise<string[]>,
-    command: (id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string } | null>
+    command: (id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string; copy?: string }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string } | null>
   },
   notes: {
     create: (root?: string) => ipcRenderer.invoke('notes:create', root) as Promise<string>,

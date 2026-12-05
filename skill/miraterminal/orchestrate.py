@@ -76,6 +76,11 @@ def ask(prompt: str, model: str | None = None, effort: str | None = "", timeout=
             with open(prompt_file, "w", encoding="utf-8") as fh:
                 fh.write(text)
             cmd, text = [A.bin, "--no-auto-update", "--output-format", "plain"] + (["--model", model] if model else []) + ["--prompt-file", prompt_file], ""
+        elif agent == "antigravity":
+            # headless, plan mode: it reads and answers, it changes nothing. Its prompt is an argument, like Copilot's
+            if len(text) > (7_000 if sys.platform == "win32" else 120_000):
+                return {"result": "", "wall": 0, "error": "part too large for this agent"}
+            cmd, text = [A.bin, "--mode", "plan", "--output-format", "text"] + (["--model", model] if model else []) + ["-p", text], ""
         else:
             return {"result": "", "wall": 0, "error": f"unknown agent {agent}"}
     try:
@@ -923,7 +928,7 @@ def main():
     global ROOT, FULL, idx, SRC, TESTS, READ, A
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".")
-    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "gemini", "cursor", "copilot", "grok"], help="the agent that reads (the user's default agent)")
+    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "gemini", "cursor", "copilot", "grok", "antigravity"], help="the agent that reads (the user's default agent)")
     ap.add_argument("--bin", default=None, help="the agent's command (default: its usual name)")
     ap.add_argument("--model", default=None, help="model of every call (default: the agent's own default model, as in the user's terminal)")
     ap.add_argument("--reader-model", default=None); ap.add_argument("--links-model", default=None); ap.add_argument("--lead-model", default=None); ap.add_argument("--notes-model", default=None)
@@ -940,7 +945,7 @@ def main():
     ap.add_argument("--no-verify", action="store_true", help="do not read every link again on its proof before keeping it")
     A = ap.parse_args()
     A.effort = A.effort or None
-    A.bin = A.bin or {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent", "copilot": "copilot", "grok": "grok"}[A.agent]
+    A.bin = A.bin or {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent", "copilot": "copilot", "grok": "grok", "antigravity": "agy"}[A.agent]
     # on Windows an agent installed with npm is a .cmd file : only its full path runs without a shell
     A.bin = shutil.which(A.bin) or A.bin
     ROOT = Path(A.root).resolve(); IX.ROOT = ROOT
