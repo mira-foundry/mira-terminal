@@ -4,7 +4,7 @@ import { WhereAgentsRun } from './WhereAgentsRun'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
+import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
 import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
@@ -943,6 +943,7 @@ export function App() {
         {/* no dots : what is on is said in white, what is off stays grey */}
         {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
         {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
+        {st && <ThemeSwitch theme={st.theme} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
         {!online && <span className="flex items-center gap-1.5 text-bad" title="This Mac has no network. Agents cannot reach their services until it is back."><WifiOff size={12} />Offline</span>}
@@ -1180,5 +1181,27 @@ function RailButton({ title, active, onClick, className = '', children }: { titl
   return (
     <button title={title} onClick={onClick}
       className={`nodrag grid h-9 w-9 place-items-center rounded-sm ${active ? 'bg-surface-2 text-text' : 'text-text-2 hover:bg-surface-1 hover:text-text'} ${className}`}>{children}</button>
+  )
+}
+
+/* light or dark in one click, from the status bar : back to the dark theme last used (Mira, Dim or High contrast).
+   System is read as what the Mac shows now, and a click leaves it for a fixed theme */
+const LAST_DARK = 'mira-last-dark-theme'
+function ThemeSwitch({ theme }: { theme: 'system' | 'light' | 'mira' | 'dim' | 'contrast' }) {
+  const [sysDark, setSysDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(() => {
+    const m = window.matchMedia('(prefers-color-scheme: dark)'), f = () => setSysDark(m.matches)
+    m.addEventListener('change', f); return () => m.removeEventListener('change', f)
+  }, [])
+  useEffect(() => { if (theme === 'mira' || theme === 'dim' || theme === 'contrast') localStorage.setItem(LAST_DARK, theme) }, [theme])
+  const dark = theme === 'system' ? sysDark : theme !== 'light'
+  const next = () => {
+    const d = localStorage.getItem(LAST_DARK)
+    void window.mira.settings.set({ theme: dark ? 'light' : d === 'dim' || d === 'contrast' ? d : 'mira' })
+  }
+  return (
+    <button onClick={next} className="flex items-center gap-1.5 hover:text-text" title={dark ? 'Switch to the light theme' : 'Switch to the dark theme'}>
+      {dark ? <Moon size={12} /> : <Sun size={12} />}{dark ? 'Dark' : 'Light'}
+    </button>
   )
 }
