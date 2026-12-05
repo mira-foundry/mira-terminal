@@ -9,6 +9,8 @@ import { join, basename, sep } from 'node:path'
 import QRCode from 'qrcode'
 import { startRemote, newToken, addresses } from '../../remote/core.mjs'
 import { listTasks, moveTask } from '../../remote/tasks.mjs'
+import { readChat, CHAT_AGENTS } from '../../remote/transcripts.mjs'
+import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
 import { listProjects } from './projects'
 import { AGENTS } from './agents'
@@ -32,7 +34,13 @@ const adapter = {
   name: () => hostname().replace(/\.local$/, ''),
   projects: () => listProjects().map((p) => ({ name: p.name, path: p.path })),
   agents: () => AGENTS.map((a) => ({ id: a.id, label: a.label })),
-  sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}` })),
+  sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}`, chat: CHAT_AGENTS.includes(t.agent ?? '') })),
+  // the agent's conversation, read from its own files (the account in use first)
+  chat: (id: string) => {
+    const t = allTerminals().find((x) => x.id === id)
+    if (!t?.agent) return null
+    return readChat({ key: id, agent: t.agent, cwd: t.cwd, session: t.session, startedAt: t.startedAt, dirs: { claude: [activeDir('claude')].filter(Boolean) as string[], codex: [activeDir('codex')].filter(Boolean) as string[] } })
+  },
   snapshot: (id: string) => terminalOutput(id),
   write: (id: string, data: string) => writeTerminal(id, data),
   resize: (id: string, cols: number, rows: number) => resizeTerminal(id, cols, rows),

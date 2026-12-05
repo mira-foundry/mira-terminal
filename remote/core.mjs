@@ -6,7 +6,8 @@
    The host gives an adapter :
      name()                         the computer's name, shown on the phone
      projects()                     [{ name, path }]
-     sessions()                     [{ id, agent, cwd, title }]  the terminals open now
+     sessions()                     [{ id, agent, cwd, title, chat }]  the terminals open now (chat : a conversation view exists)
+     chat(id)                       { v, messages } or null      the agent's conversation (transcripts.mjs)
      agents()                       [{ id, label }]  the agents a new session can start
      snapshot(id)                   what the terminal printed lately (raw), to draw it on the phone
      write(id, data)                keys typed on the phone
@@ -75,13 +76,31 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
     }
     if (!ok(tokenOf(req, url))) { json(res, 401, { error: 'Pair this phone again: scan the QR code in Mira' }); return }
     try {
-      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks })
+      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks, working: working() })
       if (req.method === 'POST' && path === '/api/sessions') { const b = await readBody(req); return json(res, 200, { id: await adapter.create({ project: String(b.project ?? ''), agent: String(b.agent ?? '') }) }) }
+      // an agent's conversation, for the chat view ; v : the version the phone has, answered with same when nothing is new
+      if (req.method === 'GET' && path === '/api/chat') {
+        const r = adapter.chat ? adapter.chat(url.searchParams.get('id') ?? '') : null
+        if (!r) return json(res, 200, { supported: false })
+        return json(res, 200, r.v && r.v === url.searchParams.get('v') ? { supported: true, v: r.v, same: true } : { supported: true, ...r })
+      }
       if (req.method === 'GET' && path === '/api/tasks' && adapter.tasks) return json(res, 200, { tasks: adapter.tasks(url.searchParams.get('project') ?? '') })
       if (req.method === 'POST' && path === '/api/tasks/move' && adapter.moveTask) { const b = await readBody(req); return json(res, 200, { ok: adapter.moveTask(String(b.project), String(b.id), String(b.status)) }) }
       json(res, 404, { error: 'Not found' })
     } catch (e) { json(res, 500, { error: String(e?.message ?? e) }) }
   })
+
+  /* which sessions are working : output in the last 4 seconds, told to every phone when it changes (the dots of the list) */
+  const last = new Map()
+  const offAll = adapter.onData((id) => { last.set(id, Date.now()) })
+  const working = () => [...last].filter(([, t]) => Date.now() - t < 4000).map(([id]) => id).sort()
+  let said = ''
+  const pulse = setInterval(() => {
+    const now = working(); const key = now.join(',')
+    if (key === said) return
+    said = key
+    for (const c of wss.clients) if (c.readyState === 1) c.send(JSON.stringify({ t: 'working', ids: now }))
+  }, 1500)
 
   /* live terminals : one socket per phone ; it follows one session at a time */
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
@@ -121,7 +140,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
       port,
       urls: addresses(port),
       clients: () => wss.clients.size,
-      stop: () => new Promise((done) => { for (const c of wss.clients) c.terminate(); server.close(() => done()) })
+      stop: () => new Promise((done) => { clearInterval(pulse); offAll(); for (const c of wss.clients) c.terminate(); server.close(() => done()) })
     }))
   })
 }

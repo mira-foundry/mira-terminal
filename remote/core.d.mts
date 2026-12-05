@@ -1,9 +1,11 @@
 /* Types of core.mjs, for the Mira app (src/main/remote.ts) */
 export type RemoteUrl = { kind: 'tailscale' | 'local'; name: string; url: string }
+export type ChatMessage = { r: 'user' | 'agent' | 'step'; t: string }
 export type RemoteAdapter = {
   name(): string
   projects(): { name: string; path: string }[]
-  sessions(): { id: string; agent: string; cwd: string; title: string }[]
+  sessions(): { id: string; agent: string; cwd: string; title: string; chat?: boolean }[]
+  chat?(id: string): { v: string; messages: ChatMessage[] } | null
   agents(): { id: string; label: string }[]
   snapshot(id: string): string
   write(id: string, data: string): void

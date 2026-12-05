@@ -10,7 +10,7 @@ import { eventsDir } from './agentevents'
 import { gitBash, isWin } from './platform'
 
 // out : what the terminal printed lately, so a phone that opens it sees the screen (src/main/remote.ts)
-type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string; out: string }
+type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string; out: string; startedAt: number; session?: string }
 const terms = new Map<string, Term>()
 let seq = 0
 const KEEP = 400_000
@@ -24,7 +24,7 @@ export const listenTerminals = {
   exit: (cb: (id: string) => void) => { heard.exit.add(cb); return () => { heard.exit.delete(cb) } },
   list: (cb: () => void) => { heard.list.add(cb); return () => { heard.list.delete(cb) } }
 }
-export const allTerminals = (): { id: string; cwd: string; agent?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent }))
+export const allTerminals = (): { id: string; cwd: string; agent?: string; startedAt: number; session?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent, startedAt: t.startedAt, session: t.session }))
 export const terminalOutput = (id: string): string => terms.get(id)?.out ?? ''
 export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data) }
 export function resizeTerminal(id: string, cols: number, rows: number): void { const t = terms.get(id); if (t && cols > 1 && rows > 1) try { t.proc.resize(cols | 0, rows | 0) } catch { /* exited */ } }
@@ -75,7 +75,9 @@ export function registerTerminals(): void {
       env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal', MIRA_PTY: id, MIRA_EVENTS: eventsDir(), ...proxyEnv(), ...markEnv(opts.agent) } as Record<string, string>
     })
     const owner = e.sender.id
-    const term: Term = { proc, owner, cwd, agent: opts.agent, out: '' }
+    // the conversation id a Claude tab is started with : the phone reads that conversation (remote/transcripts.mjs)
+    const session = opts.run?.match(/--(?:session-id|resume)\s+'?([0-9a-f-]{36})/i)?.[1]
+    const term: Term = { proc, owner, cwd, agent: opts.agent, out: '', startedAt: Date.now(), session }
     terms.set(id, term)
     tell('list')
     proc.onData((data) => { term.out = (term.out + data).slice(-KEEP); webContents.fromId(owner)?.send('term:data', id, data); tell('data', id, data) })

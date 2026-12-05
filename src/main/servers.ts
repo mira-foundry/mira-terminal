@@ -35,7 +35,7 @@ function pack(): Promise<{ archive: string; script: string }> {
   mkdirSync(dir, { recursive: true })
   const archive = join(dir, 'mira-serve.tgz'), script = join(dir, 'mira-install.sh')
   copyFileSync(join(remoteDir(), 'install.sh'), script)
-  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
+  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
 }
 
 export function registerServers(): void {

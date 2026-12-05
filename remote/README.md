@@ -2,7 +2,7 @@
 
 Mira Terminal on a server you rent: your coding agents keep working while your computer is closed, and you drive them from your phone.
 
-`mira-serve` runs the agents installed on the server (Claude Code, Codex, Gemini CLI…) in terminals, and serves the same phone app as the Mira desktop app (Settings › Phone). Your phone talks to the server directly, over your own private network: nothing goes through a Mira server.
+`mira-serve` runs the agents installed on the server (Claude Code, Codex, Gemini CLI…) in terminals, and serves the same phone app as the Mira desktop app (Settings › Phone & servers). Your phone talks to the server directly, over your own private network: nothing goes through a Mira server.
 
 ## What you need
 

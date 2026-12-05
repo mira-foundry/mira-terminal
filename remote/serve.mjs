@@ -16,6 +16,8 @@ import pty from 'node-pty'
 import QRCode from 'qrcode'
 import { startRemote, newToken, addresses } from './core.mjs'
 import { listTasks, moveTask } from './tasks.mjs'
+import { readChat, CHAT_AGENTS } from './transcripts.mjs'
+import { randomUUID } from 'node:crypto'
 
 const DIR = join(homedir(), '.mira-serve'), CONF = join(DIR, 'config.json')
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
@@ -121,7 +123,8 @@ const adapter = {
   name: () => hostname(),
   projects,
   agents: () => AGENTS.map(({ id, label }) => ({ id, label })),
-  sessions: () => [...sessions].map(([id, s]) => ({ id, agent: s.agent, cwd: s.cwd, title: s.title })),
+  sessions: () => [...sessions].map(([id, s]) => ({ id, agent: s.agent, cwd: s.cwd, title: s.title, chat: CHAT_AGENTS.includes(s.agent) })),
+  chat: (id) => { const s = sessions.get(id); return s && CHAT_AGENTS.includes(s.agent) ? readChat({ key: id, agent: s.agent, cwd: s.cwd, session: s.session, startedAt: s.startedAt }) : null },
   snapshot: (id) => sessions.get(id)?.out ?? '',
   write: (id, data) => sessions.get(id)?.proc.write(data),
   resize: (id, cols, rows) => { const s = sessions.get(id); if (s) try { s.proc.resize(cols, rows) } catch { /* exited */ } },
@@ -129,10 +132,12 @@ const adapter = {
   create: ({ project, agent }) => {
     const a = AGENTS.find((x) => x.id === agent) ?? AGENTS.at(-1)
     const cwd = projects().some((p) => p.path === project) && existsSync(project) ? project : homedir()
-    const args = a.run ? ['-l', '-c', `${a.run}; exec ${SHELL} -l`] : ['-l']
+    // Claude Code gets its conversation id from here, so the phone reads that conversation
+    const session = a.id === 'claude' ? randomUUID() : undefined
+    const args = a.run ? ['-l', '-c', `${a.run}${session ? ` --session-id ${session}` : ''}; exec ${SHELL} -l`] : ['-l']
     const proc = pty.spawn(SHELL, args, { name: 'xterm-256color', cols: 100, rows: 32, cwd, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal' } })
     const id = `s${++seq}`
-    const s = { proc, agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, out: '' }
+    const s = { proc, agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, out: '', startedAt: Date.now(), session }
     sessions.set(id, s)
     proc.onData((d) => { s.out = (s.out + d).slice(-KEEP); emit('data', id, d) })
     proc.onExit(() => { sessions.delete(id); emit('exit', id); emit('list') })

@@ -10,6 +10,7 @@ import { SecondaryButton } from './ui'
 import { SideProjects, stClass, projectState, type SideTab } from './SideProjects'
 import type { Account, AgentInfo, ProjectInfo, Settings } from '../../preload'
 import { isMac, kbd } from './platform'
+import { COMPUTER, QrCodes, ServerRow, useServers } from './WhereAgentsRun'
 import { DEFAULT_VOICE_KEY, keyLabel, keyOf } from './voicekey'
 
 type Section = { id: string; label: string; icon: ReactNode }
@@ -22,7 +23,7 @@ const SECTIONS: Section[] = [
   { id: 'editor', label: 'Editor', icon: <Code2 size={16} /> },
   { id: 'map', label: 'Diagram', icon: <MapIcon size={16} /> },
   { id: 'voice', label: 'Voice', icon: <Mic size={16} /> },
-  { id: 'phone', label: 'Phone', icon: <Smartphone size={16} /> },
+  { id: 'phone', label: 'Phone & servers', icon: <Smartphone size={16} /> },
   { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
   { id: 'privacy', label: 'Privacy and security', icon: <Shield size={16} /> },
   { id: 'keys', label: 'Keyboard shortcuts', icon: <Keyboard size={16} /> },
@@ -78,7 +79,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'showUsage', section: 'appearance', label: 'Usage in the status bar', words: 'meters limits' },
   { id: 'usageAs', section: 'appearance', label: 'Show usage as', words: 'used left remaining percent' },
   { id: 'showPorts', section: 'appearance', label: 'Open ports in the status bar', words: 'phone qr code mobile wifi localhost server' },
-  { id: 'showAwake', section: 'appearance', label: 'Keep awake in the status bar' },
+  { id: 'showAwake', section: 'appearance', label: 'Where agents run, in the status bar' },
   { id: 'agent-mode', section: 'agents', label: 'Permission mode', words: 'yolo skip prompts accept edits plan dangerously' },
   { id: 'agent-model', section: 'agents', label: 'Model', words: 'model opus sonnet haiku fable gpt gemini default diagram' },
   { id: 'agent-args', section: 'agents', label: 'Extra arguments', words: 'flags command' },
@@ -135,6 +136,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'voiceVocabulary', section: 'voice', label: 'Vocabulary', words: 'words names corrections' },
   { id: 'phoneAccess', section: 'phone', label: 'Phone access', words: 'phone mobile iphone android remote qr code tailscale away' },
   { id: 'phoneReset', section: 'phone', label: 'New pairing code', words: 'phone qr token reset' },
+  { id: 'servers', section: 'phone', label: 'Servers', words: 'server vps ssh cloud closed laptop remote rent hetzner' },
   { id: 'proxyUrl', section: 'network', label: 'Proxy', words: 'http https socks corporate vpn firewall' },
   { id: 'http1', section: 'network', label: 'HTTP/1.1 compatibility', words: 'http2 proxy vpn' },
   { id: 'noProxy', section: 'network', label: 'No proxy for', words: 'bypass direct localhost' },
@@ -325,7 +327,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 {L('showUsage', 'Usage in the status bar', undefined, <Toggle on={s.showUsage} set={(v) => set({ showUsage: v })} />)}
                 {L('usageAs', 'Show usage as', undefined, <Choice value={s.usageAs} options={[['used', 'Used'], ['left', 'Left']]} set={(v) => set({ usageAs: v as Settings['usageAs'] })} />)}
                 {L('showPorts', 'Open ports in the status bar', undefined, <Toggle on={s.showPorts} set={(v) => set({ showPorts: v })} />)}
-                {L('showAwake', 'Keep awake in the status bar', undefined, <Toggle on={s.showAwake} set={(v) => set({ showAwake: v })} />)}
+                {L('showAwake', 'Where agents run, in the status bar', 'This computer, a phone or a server, and keeping awake.', <Toggle on={s.showAwake} set={(v) => set({ showAwake: v })} />)}
               </Card>
             </>
           )}
@@ -840,35 +842,35 @@ function NetCheck() {
 }
 
 /* Voice : speak instead of typing, in any terminal or editor. Runs on this computer */
-/* the phone : Mira serves its app to your phone while this computer is on ; a QR code per address pairs it */
+/* Phone & servers : use Mira from a phone while this computer is on, and servers that keep agents working when it is closed */
 function PhoneSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<typeof window.mira.settings.set>[0]) => void; flash: string | null; L: (id: string, label: string, hint: string | undefined, c: ReactNode) => ReactNode }) {
   const [info, setInfo] = useState<Awaited<ReturnType<typeof window.mira.remote.info>> | null>(null)
   useEffect(() => { const load = () => void window.mira.remote.info().then(setInfo); load(); const t = setInterval(load, 4000); return () => clearInterval(t) }, [s.phoneAccess, s.phonePort, s.phoneToken])
+  const { servers, state, usage } = useServers(true)
+  const phones = info?.phones ?? 0
   return (
     <>
-      <p className="mt-2 text-body text-text-2">Follow and drive your agents from your phone while this computer is on. Scan a code with your phone&#39;s camera, then choose <b>Add to Home Screen</b>: Mira opens like an app. Your phone talks to this computer directly, nothing goes through another server.</p>
-      <Card title="Phone" id="phoneAccess" flash={flash}>
-        {L('phoneAccess', 'Phone access', 'Serves Mira to your phone, on this Wi-Fi or over your private network (Tailscale). Turn it off when you do not need it.', <Toggle on={s.phoneAccess} set={(v) => set({ phoneAccess: v })} />)}
-      </Card>
-      {s.phoneAccess && (
-        <Card title="Pair a phone" hint="Anyone with this code can use your agents: show it only to your own phone." id="phoneReset" flash={flash}>
-          {info?.error && <div className="py-3 text-body text-bad">{info.error}</div>}
-          {info && !info.error && !info.urls.length && <div className="py-3 text-body text-text-3">This computer has no network address. Connect it to Wi-Fi.</div>}
-          <div className="flex flex-wrap gap-6 py-4">
-            {info?.urls.map((u) => (
-              <div key={u.url} className="flex w-48 flex-col items-center gap-2 text-center">
-                <img src={u.qr} alt={`QR code for ${u.url}`} className="h-44 w-44 rounded-md bg-white p-2" />
-                <div className="text-body text-text">{u.kind === 'tailscale' ? 'From anywhere (Tailscale)' : 'On this Wi-Fi'}</div>
-                <div className="font-mono text-meta text-text-3">{u.url.replace('http://', '')}</div>
-              </div>
-            ))}
+      <p className="mt-2 text-body text-text-2">Your agents run on this {COMPUTER}. Follow and drive them from your phone while it is on, or add a server so they keep working while it is closed. Nothing goes through a Mira server.</p>
+      <Card title="Phone" hint="Your phone talks to this computer directly, on this Wi-Fi or over Tailscale." id="phoneAccess" flash={flash}>
+        {L('phoneAccess', 'Use Mira from your phone', s.phoneAccess ? (phones ? `${phones} phone${phones === 1 ? '' : 's'} connected now.` : 'On. Scan the code below with your phone.') : 'Off. Turn it on, then scan the code with your phone.', <Toggle on={s.phoneAccess} set={(v) => set({ phoneAccess: v })} />)}
+        {s.phoneAccess && (
+          <div className="border-t border-line py-4">
+            {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
+            {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">This computer has no network address. Connect it to Wi-Fi.</div>}
+            <QrCodes urls={info?.urls ?? []} big />
+            <ol className="mt-4 list-decimal space-y-1 pl-5 text-body text-text-2">
+              <li>Open your phone&#39;s camera and point it at a code.</li>
+              <li>Open the link, then choose <b>Add to Home Screen</b>: Mira opens like an app.</li>
+              <li>Away from this Wi-Fi, use the Tailscale code (install Tailscale on both, free).</li>
+            </ol>
           </div>
-          {L('phoneReset', 'New pairing code', 'Phones paired before must scan a code again.', <SecondaryButton onClick={() => void window.mira.remote.reset()}>Reset</SecondaryButton>)}
-        </Card>
-      )}
-      <Card title="From anywhere, and when this computer is closed">
-        <div className="py-3 text-body text-text-2">Away from this Wi-Fi, install <b>Tailscale</b> on this computer and on your phone: a private network between your devices, free for personal use. Its code appears above.</div>
-        <div className="pb-3 text-body text-text-2">To keep your agents working while this computer is closed, run <span className="font-mono text-meta">mira-serve</span> on a server you rent: the same phone app, for the agents of that server.</div>
+        )}
+        {s.phoneAccess && L('phoneReset', 'New pairing code', 'Anyone with the code can use your agents. A new one signs out the phones paired before.', <SecondaryButton onClick={() => void window.mira.remote.reset()}>Reset</SecondaryButton>)}
+      </Card>
+      <Card title="Servers" hint="A small server you rent runs your agents while this computer is closed. Mira sets it up over SSH." id="servers" flash={flash}>
+        {servers.length > 0 && <div className="py-2">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => window.dispatchEvent(new CustomEvent('mira-manage-server', { detail: { id: x.id, name: x.name } }))} />)}</div>}
+        {!servers.length && <div className="py-3 text-body text-text-3">No server yet.</div>}
+        <div className="border-t border-line py-3"><SecondaryButton onClick={() => window.dispatchEvent(new Event('mira-add-server'))}>Add a server</SecondaryButton></div>
       </Card>
     </>
   )

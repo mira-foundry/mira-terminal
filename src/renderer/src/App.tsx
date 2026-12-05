@@ -34,6 +34,8 @@ import { isMac, kbd, shortcut } from './platform'
 
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
+// agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
+const HOOKED_DONE = new Set(['claude', 'codex'])
 type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
@@ -77,6 +79,13 @@ export function App() {
   const [page, setPage] = useState<'todo' | 'reviews' | null>(null)
   const [addServer, setAddServer] = useState(false)
   const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
+  // Settings › Phone & servers opens these windows too
+  useEffect(() => {
+    const add = () => setAddServer(true)
+    const man = (e: Event) => setManage((e as CustomEvent<{ id: string; name: string }>).detail)
+    window.addEventListener('mira-add-server', add); window.addEventListener('mira-manage-server', man)
+    return () => { window.removeEventListener('mira-add-server', add); window.removeEventListener('mira-manage-server', man) }
+  }, [])
   const [todoFilter, setTodoFilter] = useState<TodoFilter>({})
   const [tasksBy, setTasksBy] = useState<Record<string, Task[]>>({})
   const [ideas, setIdeas] = useState<Idea[]>([])
@@ -541,7 +550,7 @@ export function App() {
     }))
   }
   // agents say when they work, wait for you or finish (their hooks, see agentevents.ts) : the tab shows it, a notification tells you
-  useEffect(() => window.mira.onAgentEvent((pty, kind) => {
+  const agentEvent = (pty: string, kind: 'working' | 'needs' | 'done'): void => {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return
     const t = tabs.find((x) => x.key === key)
@@ -555,7 +564,8 @@ export function App() {
     if ((kind === 'done' && st?.notifyDone === false) || (kind === 'needs' && st?.notifyNeeds === false)) return
     const where = projects.find((p) => p.id === t.projectId)?.name
     void window.mira.notify(kind === 'needs' ? `${t.title} needs you` : `${t.title} is done`, where ? `In ${where}` : 'In Mira')
-  }))
+  }
+  useEffect(() => window.mira.onAgentEvent(agentEvent))
   /* an agent started by hand in a plain terminal (typing claude, codex…) : the tab takes its logo while it runs, and loses it when it quits */
   useEffect(() => {
     const AGENT_OF: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', 'cursor-agent': 'cursor', copilot: 'copilot', grok: 'grok' }
@@ -838,6 +848,8 @@ export function App() {
                 {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
                   : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                      onWorking={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && (!t.agent || t.agent !== 'claude')) agentEvent(id, 'working') }}
+                      onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
                       previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined}
                       onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} /></div></div>}
               </div>
@@ -904,7 +916,7 @@ export function App() {
         <span className="ml-auto" />
         {/* no dots : what is on is said in white, what is off stays grey */}
         {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
-        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onRun={(command, title) => addTerm({ title, run: command })} />}
+        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
         {!online && <span className="flex items-center gap-1.5 text-bad" title="This Mac has no network. Agents cannot reach their services until it is back."><WifiOff size={12} />Offline</span>}
@@ -915,8 +927,8 @@ export function App() {
           ? <button onClick={() => setUpdateAsk(true)} className="flex h-5 items-center gap-1.5 rounded-full bg-accent px-2 font-medium text-accent-text hover:bg-accent-hover"><ArrowUp size={12} strokeWidth={2.2} />Update to {update.version}</button>
           : <span className="tnum">{version ? `v${version}` : ''}</span>}
       </footer>
-      {manage && <ManageServer server={manage} projects={projects} onClose={() => setManage(null)} onRun={(command, title) => addTerm({ title, run: command })} />}
-      {addServer && <AddServer projects={projects} onClose={() => setAddServer(false)} onRun={(command, title) => addTerm({ title, run: command })} />}
+      {manage && <ManageServer server={manage} projects={projects} onClose={() => setManage(null)} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
+      {addServer && <AddServer projects={projects} onClose={() => setAddServer(false)} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Cloud, RefreshCw, X } from 'lucide-react'
 import type { ProjectInfo } from '../../preload'
 import { PrimaryButton, SecondaryButton } from './ui'
+import { QrCodes } from './WhereAgentsRun'
 
 type Details = Awaited<ReturnType<typeof window.mira.servers.details>>
 const AGENT_MEM = 450 * 2 ** 20   // what one coding agent takes, until the server has measured its own
@@ -24,6 +25,9 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   const [d, setD] = useState<Details | null>(null)
   const [local, setLocal] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState('')
+  const [qr, setQr] = useState<{ kind: string; url: string; qr: string }[] | null>(null)
+  const [forget, setForget] = useState(false)
+  const terminal = async () => { const c = await window.mira.servers.shell(server.id); if (c) { onRun(c, server.name); onClose() } }
   const load = () => { setD(null); void window.mira.servers.details(server.id).then(setD) }
   useEffect(() => { load(); void window.mira.servers.localSizes().then(setLocal) }, [server.id])
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc) }, [onClose])
@@ -90,8 +94,15 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
             {!gitProjects.length && <div className="p-3 text-text-3">No project with git here yet.</div>}
           </div>
           <p className="mt-2 text-meta text-text-3">A project put on the server is cloned from its git remote in a terminal tab; installing its dependencies there takes more room. Taking it off deletes its folder on the server, not here.</p>
+
+          <div className="mt-5 text-meta font-medium text-text">Your phone</div>
+          <div className="mt-1 text-meta text-text-3">Drive this server&#39;s agents from your phone, even when this computer is closed.</div>
+          <div className="mt-2">{qr ? (qr.length ? <QrCodes urls={qr} server /> : <span className="text-meta text-text-3">The server has no address a phone can reach. Install Tailscale on it.</span>) : <SecondaryButton onClick={() => void window.mira.servers.qr(server.id).then(setQr)}>Show the QR code</SecondaryButton>}</div>
         </div>
-        <div className="flex shrink-0 justify-end gap-2 border-t border-line p-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line p-3">
+          {forget
+            ? <><span className="mr-auto text-meta text-text-2">Forget this server here? It keeps running.</span><SecondaryButton onClick={() => setForget(false)}>Cancel</SecondaryButton><button onClick={() => void window.mira.servers.remove(server.id).then(onClose)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">Forget</button></>
+            : <><button onClick={() => setForget(true)} className="mr-auto h-7 rounded-sm px-2 text-body text-text-3 hover:text-bad">Remove</button><SecondaryButton onClick={() => void terminal()}>Open a terminal</SecondaryButton></>}
           <SecondaryButton onClick={load}>Measure again</SecondaryButton>
           <PrimaryButton onClick={onClose}>Done</PrimaryButton>
         </div>
