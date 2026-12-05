@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const AGENT_IDS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok', 'antigravity'] as const
-export type PermissionMode = 'default' | 'edits' | 'plan' | 'yolo'
+export type PermissionMode = 'default' | 'edits' | 'plan' | 'auto' | 'yolo'
 type AgentMode = PermissionMode | 'inherit'
 
 export const DEFAULTS = {
@@ -170,7 +170,7 @@ function clean(raw: Record<string, unknown>): Settings {
     copiesFetch: pick(raw.copiesFetch, d.copiesFetch, bool),
     copiesMerge: pick(raw.copiesMerge, d.copiesMerge, oneOf('auto', 'ask')),
     defaultAgent: pick(raw.defaultAgent, d.defaultAgent, oneOf(...AGENT_IDS)),
-    agentMode: pick(raw.agentMode, d.agentMode, oneOf('default', 'edits', 'plan', 'yolo')),
+    agentMode: pick(raw.agentMode, d.agentMode, oneOf('default', 'edits', 'plan', 'auto', 'yolo')),
     blockWritesOutside: pick(raw.blockWritesOutside, d.blockWritesOutside, bool),
     blockReadsOutside: pick(raw.blockReadsOutside, d.blockReadsOutside, bool),
     askBeforeDelete: pick(raw.askBeforeDelete, d.askBeforeDelete, bool),
@@ -267,7 +267,7 @@ function clean(raw: Record<string, unknown>): Settings {
       const a = ag[id] ?? {}, da = d.agents[id]
       return [id, {
         show: pick(a.show, da.show, bool),
-        mode: pick(a.mode, da.mode, oneOf('inherit', 'default', 'edits', 'plan', 'yolo')),
+        mode: pick(a.mode, da.mode, oneOf('inherit', 'default', 'edits', 'plan', 'auto', 'yolo')),
         args: pick(a.args, da.args, (x) => typeof x === 'string' && x.length < 400 && !/[\n\r;&|`$<>]/.test(x)),
         // the model this agent always uses in Mira (its tabs and the diagram) ; empty : the agent's own default
         model: pick(a.model, da.model, (x) => typeof x === 'string' && /^[\w.:[\]-]{0,80}$/.test(x))
