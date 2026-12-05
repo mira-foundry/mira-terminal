@@ -1,0 +1,17 @@
+{
+  "name": "mira-serve",
+  "version": "0.1.0",
+  "description": "Mira Terminal on a server: your coding agents keep working while your computer is closed, and you drive them from your phone.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "mira-serve": "serve.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node serve.mjs" },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0",
+    "qrcode": "1.5.4",
+    "ws": "8.23.1"
+  }
+}

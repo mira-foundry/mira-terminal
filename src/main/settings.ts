@@ -46,6 +46,10 @@ export const DEFAULTS = {
   voiceMode: 'toggle' as 'toggle' | 'hold',
   // the dictation shortcut : modifiers and a key by its place ("Meta+KeyE"), or a modifier key alone ("AltRight")
   voiceKey: process.platform === 'darwin' ? 'Meta+KeyE' : 'Control+Shift+KeyE',
+  // the phone : Mira serves its app to your phone (paired with a QR code), off until turned on in Settings › Phone
+  phoneAccess: false,
+  phonePort: 3788,
+  phoneToken: '',
   voiceFillers: true,
   voiceVocabulary: '',
   voiceMic: '',
@@ -176,6 +180,9 @@ function clean(raw: Record<string, unknown>): Settings {
     voiceLanguage: pick(raw.voiceLanguage, d.voiceLanguage, oneOf('system', 'auto', 'fr', 'en', 'es', 'de', 'it', 'pt', 'nl')),
     voiceMode: pick(raw.voiceMode, d.voiceMode, oneOf('toggle', 'hold')),
     voiceKey: typeof raw.voiceKey === 'string' && /^((Control|Alt|Shift|Meta)\+){0,4}[A-Za-z0-9]{1,24}$/.test(raw.voiceKey) ? raw.voiceKey : d.voiceKey,
+    phoneAccess: pick(raw.phoneAccess, d.phoneAccess, bool),
+    phonePort: typeof raw.phonePort === 'number' && raw.phonePort >= 1024 && raw.phonePort <= 65535 ? Math.round(raw.phonePort) : d.phonePort,
+    phoneToken: typeof raw.phoneToken === 'string' && /^[A-Za-z0-9_-]{20,64}$/.test(raw.phoneToken) ? raw.phoneToken : '',
     voiceFillers: pick(raw.voiceFillers, d.voiceFillers, bool),
     voiceVocabulary: pick(raw.voiceVocabulary, d.voiceVocabulary, (x) => typeof x === 'string' && x.length < 4000),
     voiceMic: pick(raw.voiceMic, d.voiceMic, (x) => typeof x === 'string' && x.length < 300),
@@ -267,12 +274,13 @@ export function getSettings(): Settings {
   return cache
 }
 
-let onSaved: ((s: Settings) => void) | null = null
-export const whenSaved = (f: (s: Settings) => void) => { onSaved = f }
+// every module that follows the settings is told when they are saved
+const onSaved = new Set<(s: Settings) => void>()
+export const whenSaved = (f: (s: Settings) => void) => { onSaved.add(f) }
 
 function save(s: Settings): void {
   cache = s
-  onSaved?.(s)
+  for (const f of onSaved) try { f(s) } catch { /* one module failing does not stop the save */ }
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(file(), JSON.stringify(s, null, 1))
   for (const w of BrowserWindow.getAllWindows()) { w.webContents.send('settings:changed', s); w.webContents.setZoomFactor(s.uiZoom / 100) }

@@ -1,6 +1,6 @@
 /* Settings (⌘,) : sections on the left with a search over every setting, the settings across the full width on the right */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Mic, Globe, ArrowLeft, ChevronRight, Bell, Bot, Code2, Keyboard, Map as MapIcon, Monitor, Puzzle, Search, Shield, SlidersHorizontal, SquareTerminal, Wrench, X } from 'lucide-react'
+import { Mic, Smartphone, Globe, ArrowLeft, ChevronRight, Bell, Bot, Code2, Keyboard, Map as MapIcon, Monitor, Puzzle, Search, Shield, SlidersHorizontal, SquareTerminal, Wrench, X } from 'lucide-react'
 import { CustomizePage } from './CustomizePage'
 import { TINTS, PALETTES, TASK_PALETTES } from './appearance'
 import { ColorSwatch } from './ColorPicker'
@@ -22,6 +22,7 @@ const SECTIONS: Section[] = [
   { id: 'editor', label: 'Editor', icon: <Code2 size={16} /> },
   { id: 'map', label: 'Diagram', icon: <MapIcon size={16} /> },
   { id: 'voice', label: 'Voice', icon: <Mic size={16} /> },
+  { id: 'phone', label: 'Phone', icon: <Smartphone size={16} /> },
   { id: 'notifications', label: 'Notifications', icon: <Bell size={16} /> },
   { id: 'privacy', label: 'Privacy and security', icon: <Shield size={16} /> },
   { id: 'keys', label: 'Keyboard shortcuts', icon: <Keyboard size={16} /> },
@@ -132,6 +133,8 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'voiceMic', section: 'voice', label: 'Microphone', words: 'input audio' },
   { id: 'voiceFillers', section: 'voice', label: 'Remove hesitations', words: 'euh um uh' },
   { id: 'voiceVocabulary', section: 'voice', label: 'Vocabulary', words: 'words names corrections' },
+  { id: 'phoneAccess', section: 'phone', label: 'Phone access', words: 'phone mobile iphone android remote qr code tailscale away' },
+  { id: 'phoneReset', section: 'phone', label: 'New pairing code', words: 'phone qr token reset' },
   { id: 'proxyUrl', section: 'network', label: 'Proxy', words: 'http https socks corporate vpn firewall' },
   { id: 'http1', section: 'network', label: 'HTTP/1.1 compatibility', words: 'http2 proxy vpn' },
   { id: 'noProxy', section: 'network', label: 'No proxy for', words: 'bypass direct localhost' },
@@ -503,6 +506,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
           )}
 
           {section === 'voice' && <VoiceSection s={s} set={set} flash={flash} L={L} />}
+          {section === 'phone' && <PhoneSection s={s} set={set} flash={flash} L={L} />}
 
           {section === 'network' && (
             <>
@@ -836,6 +840,40 @@ function NetCheck() {
 }
 
 /* Voice : speak instead of typing, in any terminal or editor. Runs on this computer */
+/* the phone : Mira serves its app to your phone while this computer is on ; a QR code per address pairs it */
+function PhoneSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<typeof window.mira.settings.set>[0]) => void; flash: string | null; L: (id: string, label: string, hint: string | undefined, c: ReactNode) => ReactNode }) {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof window.mira.remote.info>> | null>(null)
+  useEffect(() => { const load = () => void window.mira.remote.info().then(setInfo); load(); const t = setInterval(load, 4000); return () => clearInterval(t) }, [s.phoneAccess, s.phonePort, s.phoneToken])
+  return (
+    <>
+      <p className="mt-2 text-body text-text-2">Follow and drive your agents from your phone while this computer is on. Scan a code with your phone&#39;s camera, then choose <b>Add to Home Screen</b>: Mira opens like an app. Your phone talks to this computer directly, nothing goes through another server.</p>
+      <Card title="Phone" id="phoneAccess" flash={flash}>
+        {L('phoneAccess', 'Phone access', 'Serves Mira to your phone, on this Wi-Fi or over your private network (Tailscale). Turn it off when you do not need it.', <Toggle on={s.phoneAccess} set={(v) => set({ phoneAccess: v })} />)}
+      </Card>
+      {s.phoneAccess && (
+        <Card title="Pair a phone" hint="Anyone with this code can use your agents: show it only to your own phone." id="phoneReset" flash={flash}>
+          {info?.error && <div className="py-3 text-body text-bad">{info.error}</div>}
+          {info && !info.error && !info.urls.length && <div className="py-3 text-body text-text-3">This computer has no network address. Connect it to Wi-Fi.</div>}
+          <div className="flex flex-wrap gap-6 py-4">
+            {info?.urls.map((u) => (
+              <div key={u.url} className="flex w-48 flex-col items-center gap-2 text-center">
+                <img src={u.qr} alt={`QR code for ${u.url}`} className="h-44 w-44 rounded-md bg-white p-2" />
+                <div className="text-body text-text">{u.kind === 'tailscale' ? 'From anywhere (Tailscale)' : 'On this Wi-Fi'}</div>
+                <div className="font-mono text-meta text-text-3">{u.url.replace('http://', '')}</div>
+              </div>
+            ))}
+          </div>
+          {L('phoneReset', 'New pairing code', 'Phones paired before must scan a code again.', <SecondaryButton onClick={() => void window.mira.remote.reset()}>Reset</SecondaryButton>)}
+        </Card>
+      )}
+      <Card title="From anywhere, and when this computer is closed">
+        <div className="py-3 text-body text-text-2">Away from this Wi-Fi, install <b>Tailscale</b> on this computer and on your phone: a private network between your devices, free for personal use. Its code appears above.</div>
+        <div className="pb-3 text-body text-text-2">To keep your agents working while this computer is closed, run <span className="font-mono text-meta">mira-serve</span> on a server you rent: the same phone app, for the agents of that server.</div>
+      </Card>
+    </>
+  )
+}
+
 function VoiceSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<typeof window.mira.settings.set>[0]) => void; flash: string | null; L: (id: string, label: string, hint: string | undefined, c: ReactNode) => ReactNode }) {
   const [models, setModels] = useState<Awaited<ReturnType<typeof window.mira.voice.models>>>([])
   const [prog, setProg] = useState<{ id: string; done: number; total: number; unpacking?: boolean } | null>(null)

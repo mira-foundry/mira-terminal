@@ -1,0 +1,59 @@
+/* Mira on a phone : the app's tokens (tokens.css), with touch-sized controls derived from them */
+:root {
+  --tap: calc(var(--mira-control) * 1.57);          /* 44 px, the smallest target a finger hits */
+  --pad: calc(var(--mira-control-sm) * .67);         /* 16 px */
+  --gap: calc(var(--mira-control-sm) * .33);         /* 8 px */
+  --top: env(safe-area-inset-top);
+  --bottom: env(safe-area-inset-bottom);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--mira-bg); color: var(--mira-text); font-family: var(--mira-font); font-size: var(--mira-subtitle-size); overscroll-behavior: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+
+.screen, .sheet { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--mira-bg); }
+.sheet { z-index: 5; }
+.bar { display: flex; align-items: center; gap: var(--gap); min-height: calc(var(--tap) + var(--top)); padding: var(--top) var(--gap) 0 var(--pad); border-bottom: 1px solid var(--mira-line); background: var(--mira-chrome); flex: none; }
+.bar .grow { flex: 1; min-width: 0; }
+.title { font-size: var(--mira-title-size); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { color: var(--mira-text-3); font-size: var(--mira-meta-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mark { width: var(--mira-control); height: var(--mira-control); border-radius: var(--mira-radius-sm); }
+.icon { width: var(--tap); height: var(--tap); display: grid; place-items: center; font-size: var(--mira-heading-size); color: var(--mira-text-2); border-radius: var(--mira-radius); }
+.icon:active { background: var(--mira-surface-3); }
+
+.scroll { flex: 1; overflow-y: auto; padding: var(--gap) var(--pad) calc(var(--pad) + var(--bottom)); -webkit-overflow-scrolling: touch; }
+h2 { margin: calc(var(--pad) * 1.25) 0 var(--gap); font-size: var(--mira-label-size); font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--mira-text-3); }
+.list { display: flex; flex-direction: column; border: 1px solid var(--mira-line); border-radius: var(--mira-radius-lg); overflow: hidden; background: var(--mira-surface-1); }
+.list:empty::after { content: attr(data-empty); display: block; padding: var(--pad); color: var(--mira-text-3); }
+.row { display: flex; align-items: center; gap: calc(var(--gap) * 1.5); min-height: calc(var(--tap) * 1.25); padding: 0 var(--pad); text-align: left; border-top: 1px solid var(--mira-line); width: 100%; }
+.row:first-child { border-top: 0; }
+.row:active { background: var(--mira-surface-3); }
+.row .grow { flex: 1; min-width: 0; }
+.row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { color: var(--mira-text-3); font-size: var(--mira-meta-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .chev { color: var(--mira-text-3); }
+.dot { width: calc(var(--gap) * 1); height: calc(var(--gap) * 1); border-radius: 50%; background: var(--mira-off); flex: none; }
+.dot.on { background: var(--mira-ok); }
+.badge { font-size: var(--mira-caption-size); color: var(--mira-text-2); border: 1px solid var(--mira-line-strong); border-radius: var(--mira-radius-xs); padding: 1px 6px; }
+
+/* the terminal : as wide as the phone, the program's own drawing */
+.screenbox { flex: 1; min-height: 0; padding: var(--gap) calc(var(--gap) * .75) 0; background: var(--mira-bg); }
+.screenbox .xterm { height: 100%; }
+.keys { display: flex; gap: calc(var(--gap) * .5); overflow-x: auto; padding: var(--gap) var(--gap) 0; flex: none; scrollbar-width: none; }
+.keys::-webkit-scrollbar { display: none; }
+.keys button { flex: none; min-width: var(--tap); height: calc(var(--tap) * .8); padding: 0 calc(var(--gap) * 1.25); border: 1px solid var(--mira-line-strong); border-radius: var(--mira-radius); background: var(--mira-surface-2); color: var(--mira-text-2); font-size: var(--mira-body-size); }
+.keys button:active { background: var(--mira-surface-3); color: var(--mira-text); }
+.box { display: flex; align-items: flex-end; gap: var(--gap); margin: var(--gap); margin-bottom: calc(var(--gap) + var(--bottom)); padding: calc(var(--gap) * .75); border: 1px solid var(--mira-line-strong); border-radius: calc(var(--mira-radius-lg) * 1.5); background: var(--mira-surface-2); flex: none; }
+.box textarea { flex: 1; min-height: calc(var(--tap) * .8); max-height: 40vh; padding: calc(var(--gap) * 1.1) var(--gap); border: 0; outline: 0; resize: none; background: transparent; color: var(--mira-text); font: inherit; font-size: var(--mira-title-size); line-height: 1.35; }
+.box .send { width: calc(var(--tap) * .85); height: calc(var(--tap) * .85); border-radius: 50%; background: var(--mira-accent); color: var(--mira-accent-text); font-size: var(--mira-title-size); font-weight: 700; flex: none; }
+.box .send:active { background: var(--mira-accent-hover); }
+
+.empty { margin: auto; max-width: 22em; padding: var(--pad); text-align: center; }
+.empty .logo { width: calc(var(--tap) * 1.5); height: calc(var(--tap) * 1.5); border-radius: var(--mira-radius-lg); }
+.empty h1 { font-size: var(--mira-heading-size); margin: var(--pad) 0 var(--gap); }
+.empty p { color: var(--mira-text-2); line-height: 1.5; }
+.empty .hint { color: var(--mira-text-3); font-size: var(--mira-meta-size); }
+code { font-family: var(--mira-font-code); font-size: .92em; }
+.toast { position: fixed; left: var(--pad); right: var(--pad); bottom: calc(var(--pad) + var(--bottom)); z-index: 10; padding: calc(var(--gap) * 1.5) var(--pad); border: 1px solid var(--mira-line-strong); border-radius: var(--mira-radius-lg); background: var(--mira-surface-3); color: var(--mira-text); text-align: center; }
+.select { display: inline-flex; gap: calc(var(--gap) * .5); }
+.select button { height: calc(var(--tap) * .7); padding: 0 var(--gap); border: 1px solid var(--mira-line-strong); border-radius: var(--mira-radius-sm); color: var(--mira-text-2); font-size: var(--mira-meta-size); }

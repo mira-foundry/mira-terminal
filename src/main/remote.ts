@@ -1,0 +1,88 @@
+/* The phone : Mira serves its phone app (remote/web) and its open terminals, so you follow and drive your agents from
+   your phone while this computer is on. Off until turned on in Settings › Phone ; paired with a QR code that holds a
+   token, which every call must carry. The phone reaches this computer directly, on the same Wi-Fi or over your own
+   private network (Tailscale) : nothing goes through another server. The same server runs alone on a rented machine
+   (remote/serve.mjs) for when this computer is closed. */
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { hostname } from 'node:os'
+import { join, basename, sep } from 'node:path'
+import QRCode from 'qrcode'
+import { startRemote, newToken, addresses } from '../../remote/core.mjs'
+import { listTasks, moveTask } from '../../remote/tasks.mjs'
+import { applySettings, getSettings, whenSaved } from './settings'
+import { listProjects } from './projects'
+import { AGENTS } from './agents'
+import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, writeTerminal } from './terminals'
+
+type Running = { port: number; token: string; stop: () => Promise<void> }
+let running: Running | null = null
+let starting: Promise<void> | null = null
+let lastError = ''
+
+const webDir = () => (app.isPackaged ? join(process.resourcesPath, 'remote', 'web') : join(app.getAppPath(), 'remote', 'web'))
+// the terminal drawing the phone uses (xterm.js) : packed beside the phone app, or from node_modules while developing
+const vendor = () => {
+  const root = app.isPackaged ? join(process.resourcesPath, 'remote', 'vendor') : join(app.getAppPath(), 'node_modules', '@xterm')
+  return { 'xterm.js': join(root, 'xterm', 'lib', 'xterm.js'), 'xterm.css': join(root, 'xterm', 'css', 'xterm.css'), 'addon-fit.js': join(root, 'addon-fit', 'lib', 'addon-fit.js') }
+}
+const projectOf = (cwd: string) => listProjects().find((p) => cwd === p.path || cwd.startsWith(p.path + sep))
+const labelOf = (agent?: string) => AGENTS.find((a) => a.id === agent)?.label ?? 'Terminal'
+
+const adapter = {
+  name: () => hostname().replace(/\.local$/, ''),
+  projects: () => listProjects().map((p) => ({ name: p.name, path: p.path })),
+  agents: () => AGENTS.map((a) => ({ id: a.id, label: a.label })),
+  sessions: () => allTerminals().map((t) => ({ id: t.id, agent: t.agent ?? 'shell', cwd: t.cwd, title: `${labelOf(t.agent)} · ${projectOf(t.cwd)?.name ?? basename(t.cwd)}` })),
+  snapshot: (id: string) => terminalOutput(id),
+  write: (id: string, data: string) => writeTerminal(id, data),
+  resize: (id: string, cols: number, rows: number) => resizeTerminal(id, cols, rows),
+  release: (id: string) => refitTerminal(id),
+  /* a new session : Mira opens the agent in a tab of that project, as from its own + button, and the phone follows it */
+  create: ({ project, agent }: { project: string; agent: string }) => new Promise<string>((resolve, reject) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    if (!win || !listProjects().some((p) => p.path === project)) return reject(new Error('Open this project in Mira first'))
+    const before = new Set(allTerminals().map((t) => t.id))
+    const done = (id: string) => { clearTimeout(timer); off(); resolve(id) }
+    const off = listenTerminals.list(() => {
+      const t = allTerminals().find((x) => !before.has(x.id) && x.cwd === project && (x.agent ?? '') === agent)
+      if (t) done(t.id)
+    })
+    const timer = setTimeout(() => { off(); reject(new Error('Mira did not start the agent : is it installed and signed in?')) }, 20000)
+    win.webContents.send('app:menu', `remote-open\n${JSON.stringify({ project, agent })}`)
+  }),
+  onData: (cb: (id: string, data: string) => void) => listenTerminals.data(cb),
+  onExit: (cb: (id: string) => void) => listenTerminals.exit(cb),
+  onSessions: (cb: () => void) => listenTerminals.list(cb),
+  tasks: (project: string) => (listProjects().some((p) => p.path === project) ? listTasks(project) : []),
+  moveTask: (project: string, id: string, status: string) => listProjects().some((p) => p.path === project) && moveTask(project, id, status)
+}
+
+async function stop(): Promise<void> { const r = running; running = null; if (r) await r.stop() }
+/* follows the settings : on or off, on its port, with its token (made on first use) */
+async function follow(): Promise<void> {
+  const s = getSettings()
+  if (!s.phoneAccess) { await stop(); lastError = ''; return }
+  if (!s.phoneToken) { applySettings({ phoneToken: newToken() }); return }   // saved : this runs again with it
+  if (running && running.port === s.phonePort && running.token === s.phoneToken) return
+  await stop()
+  try {
+    const r = await startRemote({ adapter, port: s.phonePort, token: s.phoneToken, webDir: webDir(), vendor: vendor() })
+    running = { port: r.port, token: s.phoneToken, stop: r.stop }; lastError = ''
+  } catch (e) { console.warn('phone server:', e); lastError = (e as NodeJS.ErrnoException)?.code === 'EADDRINUSE' ? `Port ${s.phonePort} is already used by another program` : String((e as Error)?.message ?? e) }
+}
+const refresh = () => { starting = (starting ?? Promise.resolve()).then(follow, follow); return starting }
+
+export function registerRemote(): void {
+  void refresh()
+  whenSaved(() => void refresh())
+  // the addresses this computer has, each with its QR code (the address and the pairing token)
+  ipcMain.handle('remote:info', async () => {
+    await starting
+    const s = getSettings()
+    const urls = running ? await Promise.all(addresses(running.port).map(async (u: { kind: string; name: string; url: string }) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.phoneToken}`, { margin: 1, width: 360 }) }))) : []
+    return { on: !!running, port: s.phonePort, error: lastError, urls }
+  })
+  // a new token : every phone paired before must scan again
+  ipcMain.handle('remote:reset', () => { applySettings({ phoneToken: newToken() }); return true })
+  app.on('before-quit', () => { void stop() })
+}

@@ -9,9 +9,27 @@ import { AGENTS } from './agents'
 import { eventsDir } from './agentevents'
 import { gitBash, isWin } from './platform'
 
-type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string }
+// out : what the terminal printed lately, so a phone that opens it sees the screen (src/main/remote.ts)
+type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string; out: string }
 const terms = new Map<string, Term>()
 let seq = 0
+const KEEP = 400_000
+
+/* for the phone : the terminals open, what each one printed, and its new output as it comes */
+type Listener<A extends unknown[]> = (...a: A) => void
+const heard = { data: new Set<Listener<[string, string]>>(), exit: new Set<Listener<[string]>>(), list: new Set<Listener<[]>>() }
+const tell = (k: keyof typeof heard, ...a: unknown[]): void => { for (const cb of heard[k]) try { (cb as (...x: unknown[]) => void)(...a) } catch { /* a phone that left */ } }
+export const listenTerminals = {
+  data: (cb: (id: string, data: string) => void) => { heard.data.add(cb); return () => { heard.data.delete(cb) } },
+  exit: (cb: (id: string) => void) => { heard.exit.add(cb); return () => { heard.exit.delete(cb) } },
+  list: (cb: () => void) => { heard.list.add(cb); return () => { heard.list.delete(cb) } }
+}
+export const allTerminals = (): { id: string; cwd: string; agent?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent }))
+export const terminalOutput = (id: string): string => terms.get(id)?.out ?? ''
+export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data) }
+export function resizeTerminal(id: string, cols: number, rows: number): void { const t = terms.get(id); if (t && cols > 1 && rows > 1) try { t.proc.resize(cols | 0, rows | 0) } catch { /* exited */ } }
+/* the phone let go of a terminal : the window that owns it fits it to its pane again */
+export const refitTerminal = (id: string): void => { const t = terms.get(id); if (t) webContents.fromId(t.owner)?.send('app:menu', `term-refit\n${id}`) }
 
 function defaultShell(): string {
   const custom = getSettings().shell
@@ -57,10 +75,13 @@ export function registerTerminals(): void {
       env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal', MIRA_PTY: id, MIRA_EVENTS: eventsDir(), ...proxyEnv(), ...markEnv(opts.agent) } as Record<string, string>
     })
     const owner = e.sender.id
-    terms.set(id, { proc, owner, cwd, agent: opts.agent })
-    proc.onData((data) => webContents.fromId(owner)?.send('term:data', id, data))
+    const term: Term = { proc, owner, cwd, agent: opts.agent, out: '' }
+    terms.set(id, term)
+    tell('list')
+    proc.onData((data) => { term.out = (term.out + data).slice(-KEEP); webContents.fromId(owner)?.send('term:data', id, data); tell('data', id, data) })
     proc.onExit(({ exitCode }) => {
       terms.delete(id)
+      tell('exit', id); tell('list')
       const wc = webContents.fromId(owner)
       wc?.send('term:exit', id, exitCode)
       // the sign-in was confirmed in the browser : Mira comes back to the front
@@ -82,7 +103,7 @@ export function registerTerminals(): void {
   })
   ipcMain.on('term:kill', (_e, id: string) => {
     terms.get(id)?.proc.kill()
-    terms.delete(id)
+    if (terms.delete(id)) tell('list')
   })
 }
 

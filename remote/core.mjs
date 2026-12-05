@@ -1,0 +1,126 @@
+/* Mira's phone server : the web app a phone opens (from a QR code), and the live terminals of the computer it runs on.
+   The same server runs in two places : inside the Mira app on your computer (src/main/remote.ts), and on its own on a
+   server you rent (serve.mjs), so your agents keep working when your computer is closed. Nothing goes through a Mira
+   server : the phone talks to this one directly, on the same Wi-Fi or over your own private network (Tailscale).
+
+   The host gives an adapter :
+     name()                         the computer's name, shown on the phone
+     projects()                     [{ name, path }]
+     sessions()                     [{ id, agent, cwd, title }]  the terminals open now
+     agents()                       [{ id, label }]  the agents a new session can start
+     snapshot(id)                   what the terminal printed lately (raw), to draw it on the phone
+     write(id, data)                keys typed on the phone
+     resize(id, cols, rows)         the phone's size, while it drives the terminal
+     release(id)                    the phone let go : the computer takes its own size back
+     create({ project, agent })     a new session ; resolves to its id
+     onData(cb(id, data)) / onExit(cb(id)) / onSessions(cb())   events ; each returns a function that stops listening
+     tasks(project) / moveTask(project, id, status)              the project's task board (optional)
+   Every request carries the pairing token ; without it the server answers nothing but the page itself. */
+import { createServer } from 'node:http'
+import { readFileSync, existsSync } from 'node:fs'
+import { join, extname, dirname, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { timingSafeEqual, randomBytes } from 'node:crypto'
+import { networkInterfaces } from 'node:os'
+import { WebSocketServer } from 'ws'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' }
+
+export const newToken = () => randomBytes(24).toString('base64url')
+
+/* the addresses a phone can reach : the private network (Tailscale, 100.64.0.0/10) first, then the local network */
+export function addresses(port) {
+  const out = []
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family !== 'IPv4' || a.internal) continue
+      const ts = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)
+      out.push({ kind: ts ? 'tailscale' : 'local', name, url: `http://${a.address}:${port}` })
+    }
+  }
+  return out.sort((x, y) => (x.kind === y.kind ? 0 : x.kind === 'tailscale' ? -1 : 1))
+}
+
+export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, webDir = join(HERE, 'web'), vendor }) {
+  const require = createRequire(import.meta.url)
+  // the terminal drawing on the phone : xterm.js, the same as in the app, served from this server (no CDN)
+  const lib = vendor ?? {
+    'xterm.js': require.resolve('@xterm/xterm/lib/xterm.js'),
+    'xterm.css': require.resolve('@xterm/xterm/css/xterm.css'),
+    'addon-fit.js': require.resolve('@xterm/addon-fit/lib/addon-fit.js')
+  }
+  const ok = (given) => {
+    if (typeof given !== 'string' || !token) return false
+    const a = Buffer.from(given), b = Buffer.from(token)
+    return a.length === b.length && timingSafeEqual(a, b)
+  }
+  const tokenOf = (req, url) => (req.headers.authorization ?? '').replace(/^Bearer /, '') || url.searchParams.get('t') || ''
+  const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)) }
+  const readBody = (req) => new Promise((resolve) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 1e5) req.destroy() }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')) } catch { resolve({}) } }) })
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const path = url.pathname
+    // the app itself : public, it holds nothing (the data needs the token)
+    if (req.method === 'GET' && !path.startsWith('/api/')) {
+      let file
+      if (path.startsWith('/vendor/')) file = lib[path.slice(8)]
+      else { let p = '/index.html'; try { if (path !== '/') p = decodeURIComponent(path) } catch { /* a broken address : the app */ } file = resolve(webDir, '.' + p) }
+      // only the app's own files : nothing outside its folder
+      if (!file || (!path.startsWith('/vendor/') && !file.startsWith(resolve(webDir) + sep)) || !existsSync(file)) { res.writeHead(404); res.end(); return }
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': path === '/' || path.endsWith('.html') ? 'no-cache' : 'max-age=300' })
+      res.end(readFileSync(file)); return
+    }
+    if (!ok(tokenOf(req, url))) { json(res, 401, { error: 'Pair this phone again: scan the QR code in Mira' }); return }
+    try {
+      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks })
+      if (req.method === 'POST' && path === '/api/sessions') { const b = await readBody(req); return json(res, 200, { id: await adapter.create({ project: String(b.project ?? ''), agent: String(b.agent ?? '') }) }) }
+      if (req.method === 'GET' && path === '/api/tasks' && adapter.tasks) return json(res, 200, { tasks: adapter.tasks(url.searchParams.get('project') ?? '') })
+      if (req.method === 'POST' && path === '/api/tasks/move' && adapter.moveTask) { const b = await readBody(req); return json(res, 200, { ok: adapter.moveTask(String(b.project), String(b.id), String(b.status)) }) }
+      json(res, 404, { error: 'Not found' })
+    } catch (e) { json(res, 500, { error: String(e?.message ?? e) }) }
+  })
+
+  /* live terminals : one socket per phone ; it follows one session at a time */
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    if (url.pathname !== '/ws' || !ok(url.searchParams.get('t'))) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return }
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
+  })
+  wss.on('connection', (ws) => {
+    let current = null
+    const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)) }
+    const offData = adapter.onData((id, data) => { if (id === current) send({ t: 'data', id, data }) })
+    const offExit = adapter.onExit((id) => { send({ t: 'exit', id }); if (id === current) current = null })
+    const offList = adapter.onSessions(() => send({ t: 'sessions', list: adapter.sessions() }))
+    const leave = () => { if (current) { try { adapter.release(current) } catch { /* gone */ } current = null } }
+    ws.on('message', (raw) => {
+      let m; try { m = JSON.parse(String(raw)) } catch { return }
+      if (m.t === 'attach' && typeof m.id === 'string') {
+        if (current && current !== m.id) leave()
+        current = m.id
+        if (m.cols > 1 && m.rows > 1) adapter.resize(m.id, m.cols | 0, m.rows | 0)
+        send({ t: 'snapshot', id: m.id, data: adapter.snapshot(m.id) ?? '' })
+      } else if (m.t === 'input' && m.id === current && typeof m.data === 'string') adapter.write(m.id, m.data)
+      else if (m.t === 'resize' && m.id === current && m.cols > 1 && m.rows > 1) adapter.resize(m.id, m.cols | 0, m.rows | 0)
+      else if (m.t === 'detach') leave()
+    })
+    // a socket that stops answering is closed (a phone that went to sleep)
+    let alive = true
+    ws.on('pong', () => { alive = true })
+    const beat = setInterval(() => { if (!alive) return ws.terminate(); alive = false; try { ws.ping() } catch { /* closed */ } }, 30000)
+    ws.on('close', () => { clearInterval(beat); leave(); offData(); offExit(); offList() })
+  })
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => resolve({
+      port,
+      urls: addresses(port),
+      stop: () => new Promise((done) => { for (const c of wss.clients) c.terminate(); server.close(() => done()) })
+    }))
+  })
+}

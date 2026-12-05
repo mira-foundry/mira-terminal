@@ -207,6 +207,18 @@ export function App() {
     if (!c) { say(`${a.label} is not installed`); return }
     addTerm({ title: a.label, run: c.command, agent: a.id, session, yolo: c.mode === 'yolo' }, into)
   }
+  /* the phone : it starts an agent in a project (Mira opens the tab, the phone follows it), and lets go of a terminal
+     it had sized to its screen (the tab fits its pane again) */
+  useEffect(() => window.mira.onMenu((a) => {
+    if (a.startsWith('remote-open\n')) {
+      try {
+        const { project, agent } = JSON.parse(a.slice(12)) as { project: string; agent: string }
+        const p = projects.find((x) => x.path === project)
+        if (p) void agentWith(p, '', { title: AGENT_NAME[agent] ?? agent }, agent)
+      } catch { /* not for us */ }
+    }
+    if (a.startsWith('term-refit\n')) window.dispatchEvent(new CustomEvent('mira-refit', { detail: a.slice(11) }))
+  }))
   // a project opened with nothing in it starts on the default agent, once (closing that tab later leaves the project empty)
   const autoStarted = useRef(new Set<string>())
   useEffect(() => {

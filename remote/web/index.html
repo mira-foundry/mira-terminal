@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Mira</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mira">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- not paired yet : how to pair -->
+  <section id="pair" class="screen" hidden>
+    <div class="empty">
+      <img src="/icon-192.png" alt="" class="logo">
+      <h1>Pair this phone</h1>
+      <p>On your computer, open Mira, then <b>Settings › Phone</b>, and scan the QR code with your camera.</p>
+      <p class="hint">On a server, the QR code is printed when <code>mira-serve</code> starts.</p>
+    </div>
+  </section>
+
+  <!-- home : the sessions open on the computer, and the projects to start a new one in -->
+  <section id="home" class="screen" hidden>
+    <header class="bar">
+      <img src="/icon-192.png" alt="" class="mark">
+      <div class="grow"><div class="title" id="host">Mira</div><div class="sub" id="status">Connecting…</div></div>
+      <button class="icon" id="refresh" aria-label="Refresh">↻</button>
+    </header>
+    <main class="scroll">
+      <h2>Sessions</h2>
+      <div id="sessions" class="list"></div>
+      <h2>Start an agent</h2>
+      <div id="projects" class="list"></div>
+    </main>
+  </section>
+
+  <!-- a session : its terminal, live, and a box to write to it -->
+  <section id="term" class="screen" hidden>
+    <header class="bar">
+      <button class="icon" id="back" aria-label="Back">‹</button>
+      <div class="grow"><div class="title" id="t-title"></div><div class="sub" id="t-sub"></div></div>
+      <button class="icon" id="tasks-open" aria-label="Tasks" hidden>☰</button>
+    </header>
+    <div id="screen" class="screenbox"></div>
+    <div class="keys" id="keys">
+      <button data-k="esc">Esc</button><button data-k="stab">⇧Tab</button><button data-k="tab">Tab</button>
+      <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+      <button data-k="ctrlc">Ctrl C</button><button data-k="enter">↵</button>
+    </div>
+    <form class="box" id="box">
+      <textarea id="msg" rows="1" placeholder="Message" autocomplete="off" autocapitalize="sentences" spellcheck="true"></textarea>
+      <button type="submit" class="send" aria-label="Send">↑</button>
+    </form>
+  </section>
+
+  <!-- the project's task board, as a list -->
+  <section id="tasks" class="sheet" hidden>
+    <header class="bar"><div class="grow"><div class="title">Tasks</div><div class="sub" id="tasks-sub"></div></div><button class="icon" id="tasks-close" aria-label="Close">×</button></header>
+    <main class="scroll"><div id="tasklist" class="list"></div></main>
+  </section>
+
+  <!-- choosing the agent for a new session -->
+  <section id="pick" class="sheet" hidden>
+    <header class="bar"><div class="grow"><div class="title">New session</div><div class="sub" id="pick-sub"></div></div><button class="icon" id="pick-close" aria-label="Close">×</button></header>
+    <main class="scroll"><div id="agentlist" class="list"></div></main>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

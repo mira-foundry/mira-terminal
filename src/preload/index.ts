@@ -18,7 +18,7 @@ export type Settings = {
   usageMeters: boolean; confirmPaste: boolean; lockYolo: boolean; hideEmail: boolean; gpu: boolean; protectSecrets: boolean; keepAwake: 'off' | 'agents' | 'always'
   defaultAgent: string; agentMode: 'default' | 'edits' | 'plan' | 'yolo'; blockWritesOutside: boolean; blockReadsOutside: boolean; askBeforeDelete: boolean
   proxyUrl: string; noProxy: string; http1: boolean
-  voiceModel: string; voiceLanguage: string; voiceMode: 'toggle' | 'hold'; voiceKey: string; voiceFillers: boolean; voiceVocabulary: string; voiceMic: string
+  voiceModel: string; voiceLanguage: string; voiceMode: 'toggle' | 'hold'; voiceKey: string; phoneAccess: boolean; phonePort: number; phoneToken: string; voiceFillers: boolean; voiceVocabulary: string; voiceMic: string
   restoreSession: boolean; resumeAgents: boolean; keepRecap: boolean; tabOrder: 'recent' | 'fixed'; openIn: 'Finder' | 'Visual Studio Code' | 'Cursor' | 'Zed' | 'Terminal' | 'iTerm'
   confirmCloseRunning: boolean; launchAtLogin: boolean; menuBarIcon: boolean; summonShortcut: 'off' | 'Alt+Space' | 'Control+`' | 'Command+Shift+Space'
   editorAutoSave: 'off' | 'delay' | 'focus'; editorFontSize: number; editorTabSize: number; editorWordWrap: boolean; editorMinimap: boolean; editorLineNumbers: boolean; editorWhitespace: boolean; showExplorer: boolean; rightPanel: 'off' | 'map' | 'files' | 'tasks'; rightWidth: number
@@ -77,6 +77,11 @@ const mira = {
   session: {
     load: () => ipcRenderer.invoke('session:load') as Promise<unknown>,
     save: (state: unknown) => ipcRenderer.invoke('session:store', state) as Promise<boolean>
+  },
+  // the phone : the addresses this computer serves Mira on, each with its QR code, and a new pairing code
+  remote: {
+    info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string }[] }>,
+    reset: () => ipcRenderer.invoke('remote:reset') as Promise<boolean>
   },
   voice: {
     models: () => ipcRenderer.invoke('voice:models') as Promise<{ id: string; label: string; detail: string; quality: string; mb: number; installed: boolean; recommended?: boolean }[]>,

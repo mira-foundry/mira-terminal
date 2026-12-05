@@ -50,6 +50,7 @@
     "node-pty": "1.1.0",
     "qrcode": "1.5.4",
     "sherpa-onnx-node": "2.0.3",
+    "ws": "8.23.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
@@ -59,6 +60,7 @@
     "@types/qrcode": "1.5.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
     "electron": "45.5.0",
     "electron-builder": "^26.18.0",
@@ -95,6 +97,20 @@
           "!**/__pycache__/**",
           "!**/*.pyc"
         ]
+      },
+      {
+        "from": "remote/web",
+        "to": "remote/web"
+      },
+      {
+        "from": "node_modules/@xterm/xterm",
+        "to": "remote/vendor/xterm",
+        "filter": ["lib/xterm.js", "css/xterm.css", "LICENSE"]
+      },
+      {
+        "from": "node_modules/@xterm/addon-fit",
+        "to": "remote/vendor/addon-fit",
+        "filter": ["lib/addon-fit.js", "LICENSE"]
       },
       {
         "from": "board",

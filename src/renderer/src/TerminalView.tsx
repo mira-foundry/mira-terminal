@@ -305,6 +305,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     })
     term.onSelectionChange(() => { if (settingsNow()?.copyOnSelect && term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()) })
     term.onResize(({ cols, rows }) => id && window.mira.term.resize(id, cols, rows))
+    // the phone let go of this terminal (it had sized it to its screen) : back to the size of this pane
+    const refit = (e: Event) => { if (id && (e as CustomEvent<string>).detail === id) { fit.fit(); window.mira.term.resize(id, term.cols, term.rows) } }
+    window.addEventListener('mira-refit', refit)
     term.onTitleChange((t) => t && !run && onTitle?.(t))
     /* the new size reaches the shell once the pane has stopped moving : while a tab is dragged or a pane resized, each frame
        would resize the program inside, and an agent redraws its whole screen each time (text jumping or written twice).
@@ -312,7 +315,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     let settle: ReturnType<typeof setTimeout> | undefined
     const ro = new ResizeObserver(() => { clearTimeout(settle); settle = setTimeout(() => { if (el.offsetWidth && activeRef.current) fit.fit() }, 90) })
     ro.observe(el)
-    return () => { alive = false; clearTimeout(settle); cancelAnimationFrame(raf); clearTimeout(retry); if (idleTimer.current) clearTimeout(idleTimer.current); unkeep(); ro.disconnect(); offData(); offExit(); if (id) window.mira.term.kill(id); term.dispose() }
+    return () => { alive = false; clearTimeout(settle); cancelAnimationFrame(raf); clearTimeout(retry); if (idleTimer.current) clearTimeout(idleTimer.current); unkeep(); ro.disconnect(); offData(); offExit(); if (id) window.mira.term.kill(id); window.removeEventListener('mira-refit', refit); term.dispose() }
     // a terminal lives as long as its tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

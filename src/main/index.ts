@@ -23,6 +23,7 @@ import { registerSystem, releaseSystem } from './system'
 import { registerFiles } from './files'
 import { registerNetwork, earlyNetwork } from './network'
 import { registerVoice } from './voice'
+import { registerRemote } from './remote'
 import { registerAgentEvents } from './agentevents'
 import { registerDiagnostics } from './diagnostics'
 import { isUpdating, registerUpdates } from './updates'
@@ -138,6 +139,7 @@ app.whenReady().then(() => {
   registerFiles()
   registerNetwork()
   registerVoice()
+  registerRemote()
   registerAgentEvents()
   registerTerminals()
   registerAgents()
