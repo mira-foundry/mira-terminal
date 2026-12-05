@@ -8,6 +8,16 @@ export const eventsDir = () => join(app.getPath('userData'), 'events')
 
 // what an event file's name says : <terminal id>.<working | needs | done>
 const KINDS = new Set(['working', 'needs', 'done'])
+// the last thing each terminal's agent said : a tab that waits for you goes back to work once you answer
+const last = new Map<string, string>()
+const send = (id: string, kind: string): void => { last.set(id, kind); for (const w of BrowserWindow.getAllWindows()) w.webContents.send('agent:event', id, kind) }
+
+/* what you typed in a terminal : the answer to an agent that waits for you (Enter, a choice's number, y or n), on the
+   computer or the phone, puts its tab back to work at once ; its own next sign could come only when its step ends */
+export function answered(id: string, data: string): void {
+  if (last.get(id) !== 'needs' || !/\r|^[0-9yn]$/i.test(data)) return
+  send(id, 'working')
+}
 
 export function registerAgentEvents(): void {
   const dir = eventsDir()
@@ -20,7 +30,7 @@ export function registerAgentEvents(): void {
     // removing the file below is an event too : without this, every event came twice, and a late "working" could follow the "done"
     if (!existsSync(join(dir, String(name)))) return
     rmSync(join(dir, String(name)), { force: true })
-    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('agent:event', m[1], m[2])
+    send(m[1], m[2])
   })
   // the Dock badge : how many agents wait for you or finished while you were away
   ipcMain.handle('app:badge', (_e, n: number) => { if (process.platform === 'darwin') app.dock?.setBadge(n > 0 ? String(Math.min(99, n | 0)) : ''); return true })

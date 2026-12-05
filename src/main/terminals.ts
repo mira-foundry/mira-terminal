@@ -6,7 +6,7 @@ import * as pty from 'node-pty'
 import { getSettings } from './settings'
 import { agentGitEnv } from './githooks'
 import { AGENTS } from './agents'
-import { eventsDir } from './agentevents'
+import { answered, eventsDir } from './agentevents'
 import { gitBash, isWin } from './platform'
 
 // out : what the terminal printed lately, so a phone that opens it sees the screen (src/main/remote.ts)
@@ -27,7 +27,7 @@ export const listenTerminals = {
 export const allTerminals = (): { id: string; cwd: string; agent?: string; startedAt: number; session?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent, startedAt: t.startedAt, session: t.session }))
 export const terminalOutput = (id: string): string => terms.get(id)?.out ?? ''
 export const terminalSize = (id: string): { cols: number; rows: number } | null => { const p = terms.get(id)?.proc; return p ? { cols: p.cols, rows: p.rows } : null }
-export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data) }
+export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data); answered(id, data) }
 export function resizeTerminal(id: string, cols: number, rows: number): void { const t = terms.get(id); if (t && cols > 1 && rows > 1) try { t.proc.resize(cols | 0, rows | 0) } catch { /* exited */ } }
 /* the phone let go of a terminal : the window that owns it fits it to its pane again */
 export const refitTerminal = (id: string): void => { const t = terms.get(id); if (t) webContents.fromId(t.owner)?.send('app:menu', `term-refit\n${id}`) }
@@ -92,7 +92,7 @@ export function registerTerminals(): void {
     })
     return { id, cwd, shell: file }
   })
-  ipcMain.on('term:write', (_e, id: string, data: string) => terms.get(id)?.proc.write(data))
+  ipcMain.on('term:write', (_e, id: string, data: string) => writeTerminal(id, data))
   ipcMain.on('term:resize', (_e, id: string, cols: number, rows: number) => {
     const t = terms.get(id)
     if (t && cols > 1 && rows > 1) t.proc.resize(cols | 0, rows | 0)
