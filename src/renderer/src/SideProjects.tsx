@@ -18,6 +18,43 @@ const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); re
 /* the worst state of a project's tabs, for its icon in the narrow sidebar */
 export const projectState = (tabs: SideTab[]) => { const l = tabs.map(stateOf); return l.includes('needs') ? 'needs' : l.includes('working') ? 'working' : l.includes('unread') ? 'unread' : null }
 
+const MIME = 'application/x-mira-project'
+// a folder is dragged too, to change the folders' order ; a project dropped on a folder goes in it
+const FMIME = 'application/x-mira-folder'
+
+/* While a project or a folder is dragged near the top or the bottom of the list, or past it, the list scrolls, faster nearer the edge :
+   Chromium does not scroll it by itself. Read from the window, so the cursor may leave the list (over its title) and still scroll it */
+export function useDragScroll() {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const EDGE = 56, MAX = 18
+    let speed = 0, raf = 0, seen = 0
+    const step = () => {
+      const el = box.current
+      // dragover stops when the cursor leaves the window : the scroll stops with it
+      if (!el || !speed || performance.now() - seen > 200) { raf = 0; return }
+      el.scrollTop += speed
+      raf = requestAnimationFrame(step)
+    }
+    const over = (e: DragEvent) => {
+      const el = box.current, t = e.dataTransfer?.types
+      if (!el || !t || (!t.includes(MIME) && !t.includes(FMIME))) return
+      const r = el.getBoundingClientRect()
+      seen = performance.now()
+      const ease = (d: number) => Math.min(MAX, Math.ceil((d / EDGE) * MAX))
+      speed = e.clientX < r.left - 40 || e.clientX > r.right + 40 ? 0
+        : e.clientY < r.top + EDGE ? -ease(r.top + EDGE - e.clientY) : e.clientY > r.bottom - EDGE ? ease(e.clientY - (r.bottom - EDGE)) : 0
+      if (speed && !raf) raf = requestAnimationFrame(step)
+    }
+    const end = () => { speed = 0 }
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragend', end)
+    window.addEventListener('drop', end)
+    return () => { window.removeEventListener('dragover', over); window.removeEventListener('dragend', end); window.removeEventListener('drop', end); cancelAnimationFrame(raf) }
+  }, [])
+  return box
+}
+
 export function SideProjects({ icons, projects, tabs, current, active, onScreen, page, collapsed, onToggle, onOpen, onTab, onClose, icon, tip, openCount, onTasks, peek, onMove, onRemove, folders, onFolders, onFile, renaming, setRenaming }: {
   icons: Record<string, string>; projects: ProjectInfo[]; tabs: SideTab[]; current?: string; active: number; onScreen: Set<number>; page: boolean
   collapsed: Set<string>; onToggle: (id: string) => void; onOpen: (p: ProjectInfo) => void; onTab: (p: ProjectInfo, key: number) => void; onClose: (key: number) => void
@@ -46,9 +83,6 @@ export function SideProjects({ icons, projects, tabs, current, active, onScreen,
   // dragging a project's row to another place : a thin line shows where it lands
   const [drag, setDrag] = useState<string | null>(null)
   const [mark, setMark] = useState<{ id: string; before: boolean } | null>(null)
-  const MIME = 'application/x-mira-project'
-  // a folder is dragged too, to change the folders' order ; a project dropped on a folder goes in it
-  const FMIME = 'application/x-mira-folder'
   const [fmark, setFmark] = useState<{ id: string; before: boolean } | null>(null)
   const [into, setInto] = useState<string | null>(null)
   const [out, setOut] = useState(false)

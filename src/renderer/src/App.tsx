@@ -24,7 +24,7 @@ import { type Part } from './tasks'
 import { TodoPage, isOpen, type TodoFilter } from './TodoPage'
 import { ReviewsPage } from './ReviewsPage'
 import { Backdrop } from './Backdrop'
-import { SideProjects, stClass, projectState } from './SideProjects'
+import { SideProjects, stClass, projectState, useDragScroll } from './SideProjects'
 import type { Idea, Pull, Reviews, Task } from '../../preload'
 import { useSettings } from './settings'
 import { startDictation, stopDictation, isRecording, dictatesInBox, voiceEvent } from './dictation'
@@ -59,6 +59,8 @@ export function App() {
   // folders to sort the sidebar's projects ; renaming : the folder whose name is being edited (a new one starts so)
   const [folders, setFolders] = useState<ProjectFolder[]>([])
   const [renaming, setRenaming] = useState<string | null>(null)
+  // the projects list scrolls while a project or a folder is dragged near its edges
+  const sideList = useDragScroll()
   useEffect(() => { void window.mira.projects.folders().then(setFolders) }, [])
   const saveFolders = (l: ProjectFolder[]) => {
     setFolders(l); void window.mira.projects.saveFolders(l)
@@ -746,7 +748,7 @@ export function App() {
             <IconButton onClick={addProject} title="Add project"><Plus size={ICON} /></IconButton>
           </div>
           {addError && <div className="px-[17px] pb-1 text-meta text-bad">{addError}</div>}
-          {!fold && <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
+          {!fold && <div ref={sideList} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
             {projects.length === 0 && <div className="px-2 py-1.5 text-body text-text-3">No projects yet</div>}
             <SideProjects icons={icons} projects={projects} tabs={tabs} current={current?.id} active={active} onScreen={onScreen} page={!!page}
               collapsed={collapsed} onToggle={(id) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n })}
