@@ -153,11 +153,13 @@ export function SideProjects({ icons, projects, tabs, current, active, onScreen,
   return (
     <>
       {card && <HoverCard {...card} />}
-      {folders.map((f) => {
+      {folders.map((f, fi) => {
         const inside = projects.filter((p) => p.folder === f.id)
         const waits = !f.open && inside.some((p) => tabs.some((t) => t.projectId === p.id && stateOf(t) === 'needs'))
         return (
           <div key={f.id} className={`group/f relative mb-0.5 ${drag === f.id ? 'opacity-40' : ''}`}>
+            {/* a hairline between folders, so open ones don't run into each other */}
+            {fi > 0 && <Hairline />}
             {fmark?.id === f.id && <i className={`pointer-events-none absolute right-1 left-1 z-10 h-0.5 rounded-full bg-text ${fmark.before ? '-top-px' : '-bottom-px'}`} />}
             <div onClick={(e) => { if (e.detail > 1 || renaming === f.id) return; onFolders(folders.map((x) => (x.id === f.id ? { ...x, open: !x.open } : x))) }}
               // a double click renames : the first click opened or closed it, the second puts it back
@@ -204,6 +206,7 @@ export function SideProjects({ icons, projects, tabs, current, active, onScreen,
           </div>
         )
       })}
+      {folders.length > 0 && loose.length > 0 && <Hairline />}
       {loose.map(row)}
       {/* while a filed project is dragged : a place to take it out of its folder */}
       {drag && folders.length > 0 && projects.find((p) => p.id === drag)?.folder && (
@@ -216,6 +219,8 @@ export function SideProjects({ icons, projects, tabs, current, active, onScreen,
     </>
   )
 }
+
+const Hairline = () => <i aria-hidden className="pointer-events-none mx-2 my-1 block h-px bg-line" />
 
 /* a folder's name, edited in place : Enter or leaving the field keeps it, Escape gives up */
 function FolderName({ name, done }: { name: string; done: (name: string | null) => void }) {
