@@ -4,7 +4,7 @@ import { settingsNow, useSettings } from './settings'
 import { terminalTheme, WEIGHTS } from './appearance'
 import { setDictationTarget } from './dictation'
 import { exchange, keepScreen, type Exchange } from './peek'
-import { Composer, refOf, statusOf, type InputView, type Status, type Span } from './Composer'
+import { Composer, editKey, refOf, statusOf, type InputView, type Status, type Span } from './Composer'
 import { MessageSquare } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -142,9 +142,12 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
     if (prev?.length) onPreviousCloseRef.current?.()
     // drawn by the graphics card ; if it is lost or refused, the plain drawing comes back by itself
     try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl) } catch { /* no WebGL : plain drawing */ }
-    // Windows and Linux : Ctrl+Shift+C copies, Ctrl+Shift+V pastes (Ctrl+C stays the shell's interrupt) ; macOS uses ⌘
-    if (!isMac) term.attachCustomKeyEventHandler((ev) => {
-      if (!ev.ctrlKey || !ev.shiftKey || ev.altKey || ev.metaKey) return true
+    term.attachCustomKeyEventHandler((ev) => {
+      // the keys of any text field : a new line with Shift+Enter, ⌘← ⌘→ ⌘⌫ ⌥⌫ on macOS (see editKey)
+      const seq = editKey(ev, !!settingsNow()?.optionAsMeta)
+      if (seq !== null) { ev.preventDefault(); if (ev.type === 'keydown') term.input(seq); return false }
+      // Windows and Linux : Ctrl+Shift+C copies, Ctrl+Shift+V pastes (Ctrl+C stays the shell's interrupt) ; macOS uses ⌘
+      if (isMac || !ev.ctrlKey || !ev.shiftKey || ev.altKey || ev.metaKey) return true
       if (ev.code === 'KeyC' && term.hasSelection()) { ev.preventDefault(); if (ev.type === 'keydown') void navigator.clipboard.writeText(term.getSelection()); return false }
       // the browser would paste a second time (Ctrl+Shift+V is also its own paste), skipping the multi-line check
       if (ev.code === 'KeyV') { ev.preventDefault(); if (ev.type === 'keydown') void navigator.clipboard.readText().then((t) => { if (t) { pasting.current = true; term.paste(t) } }); return false }

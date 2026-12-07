@@ -3,7 +3,7 @@
    The box shows, live, what the agent has in its own input line (read from its screen), in the shape of the agent's app
    (Claude's box, ChatGPT's pill for Codex, Gemini's box) and in the colours of Mira's theme.
    Files, screenshots and dictation are typed into the agent's input like a paste. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, LoaderCircle, Mic, Paperclip, Plus, ScanLine, Square, SquareTerminal } from 'lucide-react'
 import { isMac } from './platform'
 import { useSettings } from './settings'
@@ -39,6 +39,18 @@ function Line({ spans, caret, row }: { spans: Span[]; caret?: number; row: numbe
 // the key a typed key stands for in a terminal, for the first key after a selection
 const SEQ: Record<string, string> = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowLeft: '\x1b[D', ArrowRight: '\x1b[C', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', Delete: '\x1b[3~' }
 
+/* the keys of any text field, in the agent's input (the terminal or the message box) : Shift+Enter or Option+Enter starts a
+   new line (Ctrl+J, the line feed every agent reads as one, where Enter would send) ; on macOS ⌘← and ⌘→ go to the start
+   and the end of the line, ⌘⌫ deletes to its start and ⌥⌫ the word before. Option set to act as Meta keeps its own keys */
+export function editKey(e: KeyboardEvent, optionAsMeta: boolean): string | null {
+  const alt = e.altKey && !optionAsMeta
+  if (e.key === 'Enter' && (e.shiftKey || alt) && !e.ctrlKey && !e.metaKey) return '\n'
+  if (!isMac || e.ctrlKey) return null
+  if (e.metaKey && !e.altKey && !e.shiftKey) return e.key === 'ArrowLeft' ? '\x01' : e.key === 'ArrowRight' ? '\x05' : e.key === 'Backspace' ? '\x15' : null
+  if (alt && !e.metaKey && e.key === 'Backspace') return '\x17'
+  return null
+}
+
 const toneCls = (s: Span) => (s.tone === 'warn' ? 'text-warn' : s.tone === 'bad' ? 'text-bad' : s.tone === 'ok' ? 'text-ok' : s.tone === 'accent' ? 'text-text' : s.dim ? 'text-text-3' : 'text-text-2')
 /* the agent's footer, word for word (mode, warnings, context left, hints…), its left and right parts kept apart */
 function Footer({ lines }: { lines: Span[][] }) {
@@ -67,7 +79,8 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   focusTerm: () => void; cwd?: string; voice: 'off' | 'listening' | 'working'; onRaw: () => void
 }) {
   const [menu, setMenu] = useState(false)
-  const voiceKey = keyLabel(useSettings()?.voiceKey)
+  const st = useSettings()
+  const voiceKey = keyLabel(st?.voiceKey)
   const [over, setOver] = useState(false)
   // while you dictate : the words heard so far, in grey after what is typed ; gone when the final text is written
   const [heard, setHeard] = useState('')
@@ -122,12 +135,46 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
     if (diff) setGhost({ line: row, col, at: offsetOf(row, col), until: Date.now() + 1500 })
     sendKeys(Array(Math.min(2000, Math.abs(diff))).fill(diff > 0 ? '\x1b[C' : '\x1b[D'))
   }
-  // the whole text selected, to copy it : ⌘A, or a double-click
-  const selectAll = () => { const r = document.createRange(); r.selectNodeContents(boxRef.current!); const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r); boxRef.current!.focus({ preventScroll: true }) }
+  // the whole text selected, to copy it : ⌘A, or a triple-click
+  const selectAll = () => { setPick(null); const r = document.createRange(); r.selectNodeContents(boxRef.current!); const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r); boxRef.current!.focus({ preventScroll: true }) }
+  /* a double-click selects the word under it. Kept as offsets and drawn again after each render : the box is redrawn from the
+     agent's screen (its caret moves after the first click), which would drop a selection held by the old text */
+  const [pick, setPick] = useState<[number, number] | null>(null)
+  const pickWord = (x: number, y: number) => {
+    const r = document.caretRangeFromPoint?.(x, y), node = r?.startContainer
+    const span = (node?.nodeType === 3 ? node.parentElement : (node as HTMLElement | null))?.closest('[data-c]') as HTMLElement | null
+    const line = span?.closest('[data-r]') as HTMLElement | null
+    if (!view || !r || !span || !line) return
+    const row = Number(line.dataset.r), col = Number(span.dataset.c) + (node?.nodeType === 3 ? r.startOffset : 0)
+    const chars = [...(view.lines[row] ?? []).map((s) => s.text).join('')]
+    if (col >= chars.length) return
+    const w = (c?: string) => !!c && /[\p{L}\p{N}_]/u.test(c)
+    let a = col, b = col + 1
+    if (w(chars[col])) { while (a > 0 && w(chars[a - 1])) a--; while (b < chars.length && w(chars[b])) b++ }
+    setPick([offsetOf(row, a), offsetOf(row, b)])
+    boxRef.current?.focus({ preventScroll: true })
+  }
+  useLayoutEffect(() => {
+    const box = boxRef.current
+    if (!pick || !box) return
+    const r = document.createRange()
+    let start = false, end = false
+    box.querySelectorAll<HTMLElement>('[data-r] [data-c]').forEach((span) => {
+      const t = span.firstChild
+      if (end || !t || t.nodeType !== 3) return
+      const base = offsetOf(Number((span.closest('[data-r]') as HTMLElement).dataset.r), Number(span.dataset.c)), len = (t.textContent ?? '').length
+      if (!start && pick[0] < base + len) { r.setStart(t, Math.max(0, pick[0] - base)); start = true }
+      if (start && pick[1] <= base + len) { r.setEnd(t, Math.max(0, pick[1] - base)); end = true }
+    })
+    if (!start || !end) return
+    const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r)
+  })
   // a drag selects ; a plain click always moves the cursor, even inside an earlier selection (the browser only clears it after the mouseup)
   const down = useRef<{ x: number; y: number } | null>(null)
   const up = (e: React.MouseEvent) => {
-    if (e.detail === 2 && real) { selectAll(); return }
+    // a double-click selects a word, a triple-click the whole text, as in any text field
+    if (e.detail >= 2 && real) { down.current = null; if (e.detail === 2) pickWord(e.clientX, e.clientY); else selectAll(); return }
+    setPick(null)
     const from = down.current, dragged = !!from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 3
     down.current = null
     const sel = window.getSelection()
@@ -138,6 +185,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   const onKey = (e: React.KeyboardEvent) => {
     // a modifier alone (⌘ on its way to ⌘C, Shift, Option…) keeps the selection
     if (['Meta', 'Control', 'Alt', 'Shift', 'CapsLock', 'Fn'].includes(e.key)) return
+    setPick(null)
     const cmd = isMac ? e.metaKey : e.ctrlKey
     if (cmd && (e.key === 'c' || e.key === 'C')) return   // the browser copies the selection
     if (cmd && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAll(); return }
@@ -149,7 +197,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
       window.getSelection()?.removeAllRanges(); focusTerm(); return
     }
     // Shift+Tab is its own key for the agents (Claude Code cycles its modes with it) : not a plain Tab
-    const seq = e.key === 'Tab' && e.shiftKey ? '\x1b[Z' : SEQ[e.key] ?? (e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : null)
+    const seq = editKey(e.nativeEvent, !!st?.optionAsMeta) ?? (e.key === 'Tab' && e.shiftKey ? '\x1b[Z' : SEQ[e.key]) ?? (e.key.length === 1 && !e.metaKey && !e.ctrlKey ? e.key : null)
     window.getSelection()?.removeAllRanges(); focusTerm()
     if (!seq) return
     e.preventDefault()
