@@ -212,13 +212,13 @@ export function registerAgents(): void {
       if (board) perms.allow = ['mcp__mira-tasks__tasks_list', 'mcp__mira-tasks__task_get', 'mcp__mira-tasks__task_add', 'mcp__mira-tasks__task_update', 'mcp__mira-tasks__board_changes']
       if (Object.keys(perms).length) cfg.permissions = perms
       // Mira's hooks, for this session only : they tell the tab when Claude works, waits for you, or is done
-      const h = (k: 'working' | 'needs' | 'done', matcher?: string) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCmd(k) }] }]
+      const h = (k: 'working' | 'tool' | 'needs' | 'done', matcher?: string) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCmd(k) }] }]
       // a real question only (a permission, a question to answer) : the "waiting for your input" reminder after a minute idle
       // would turn a finished tab into one that asks something
       const prompt = h('working')
       if (board) prompt[0].hooks.push({ type: 'command', command: boardHookCmd() })
       if (hear) prompt[0].hooks.push({ type: 'command', command: copyHookCmd() })
-      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('working'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done'),
+      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('tool'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done'),
         ...(board || hear ? { PostToolUse: [{ hooks: [...(board ? [{ type: 'command', command: boardToolHookCmd() }] : []), ...(hear ? [{ type: 'command', command: copyToolHookCmd() }] : [])] }] } : {}) }
       if (st.markCommits && own.attribution === undefined && own.includeCoAuthoredBy === undefined) {
         cfg.attribution = { commit: `Made with Mira Terminal and Claude Code\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n${MIRA_COAUTHOR}`, pr: 'Made with [Mira Terminal](https://github.com/mira-foundry/mira-terminal) and Claude Code' }

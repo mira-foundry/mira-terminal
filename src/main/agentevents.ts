@@ -6,8 +6,10 @@ import { join } from 'node:path'
 
 export const eventsDir = () => join(app.getPath('userData'), 'events')
 
-// what an event file's name says : <terminal id>.<working | needs | done>
-const KINDS = new Set(['working', 'needs', 'done'])
+// what an event file's name says : <terminal id>.<working | tool | needs | done>. "tool" is a tool call (Claude's PreToolUse) :
+// the turn works, unless it already ended : a sub-agent left running in the background calls tools after its Stop, and no
+// other Stop follows, so the tab blinked "working" for good. Only a new message (working) starts a turn again.
+const KINDS = new Set(['working', 'tool', 'needs', 'done'])
 // the last thing each terminal's agent said : a tab that waits for you goes back to work once you answer
 const last = new Map<string, string>()
 const send = (id: string, kind: string): void => { last.set(id, kind); for (const w of BrowserWindow.getAllWindows()) w.webContents.send('agent:event', id, kind) }
@@ -25,11 +27,12 @@ export function registerAgentEvents(): void {
   for (const f of readdirSync(dir)) rmSync(join(dir, f), { force: true })
   watch(dir, (_ev, name) => {
     if (!name) return
-    const m = String(name).match(/^(t\d+)\.(working|needs|done)$/)
+    const m = String(name).match(/^(t\d+)\.(working|tool|needs|done)$/)
     if (!m || !KINDS.has(m[2])) return
     // removing the file below is an event too : without this, every event came twice, and a late "working" could follow the "done"
     if (!existsSync(join(dir, String(name)))) return
     rmSync(join(dir, String(name)), { force: true })
+    if (m[2] === 'tool') { if (last.get(m[1]) !== 'done') send(m[1], 'working'); return }
     send(m[1], m[2])
   })
   // an agent that shows a choice on its screen (Codex, Gemini, Cursor, Copilot, Grok tell nothing else) : it waits for you
@@ -39,4 +42,4 @@ export function registerAgentEvents(): void {
 }
 
 /* the hook command an agent runs : it only touches a file, it never reads anything */
-export const hookCmd = (kind: 'working' | 'needs' | 'done') => `[ -n "$MIRA_PTY" ] && : > "$MIRA_EVENTS/$MIRA_PTY.${kind}"`
+export const hookCmd = (kind: 'working' | 'tool' | 'needs' | 'done') => `[ -n "$MIRA_PTY" ] && : > "$MIRA_EVENTS/$MIRA_PTY.${kind}"`
