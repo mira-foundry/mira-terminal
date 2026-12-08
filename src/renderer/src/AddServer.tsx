@@ -1,136 +1,80 @@
-/* Add a server : three steps, no command to type. 1. a server, or how to get one. 2. Mira sets it up over SSH, in a
-   terminal tab you can see and answer. 3. it is connected : its agents, a project to send, a phone to pair. */
+/* Add a server : one field, the address the provider gave (or its whole ssh command). Mira tries it at once. A key
+   that already opens it : it is added. If the server asks a password, it is typed here, once : Mira uses it to add this
+   computer's SSH key to the server, and keeps nothing. What cannot work is said as it is (no such address, a closed
+   port, a wrong password, keys only). Following the server from a phone (mira-serve) is set up later, from Manage. */
 import { useEffect, useState } from 'react'
-import { Check, Cloud, X } from 'lucide-react'
-import type { ProjectInfo } from '../../preload'
+import { Cloud, X } from 'lucide-react'
 import { PrimaryButton, SecondaryButton } from './ui'
 
-const AGENTS: [string, string, string][] = [['claude', 'Claude Code', 'claude'], ['codex', 'Codex', 'codex'], ['gemini', 'Gemini CLI', 'gemini'], ['cursor', 'Cursor', 'cursor-agent'], ['copilot', 'Copilot', 'copilot'], ['grok', 'Grok', 'grok'], ['antigravity', 'Antigravity', 'agy']]
+type Added = NonNullable<Awaited<ReturnType<typeof window.mira.servers.add>>['server']>
+const field = 'h-9 w-full rounded-sm border border-line-strong bg-transparent px-3 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3'
 
-export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[]; onClose: () => void; onRun: (command: string, title: string) => void }) {
-  const [step, setStep] = useState<'have' | 'get' | 'address' | 'installing' | 'plain' | 'done'>('have')
-  const [onlySsh, setOnlySsh] = useState(false)
-  const [ssh, setSsh] = useState('')
+export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Added) => void }) {
+  const [help, setHelp] = useState(false)
+  const [address, setAddress] = useState('')
+  const [password, setPassword] = useState('')
+  // who the password is for, once the server asked for one
+  const [who, setWho] = useState('')
   const [error, setError] = useState('')
+  const [pubkey, setPubkey] = useState('')
+  const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [server, setServer] = useState<{ id: string; name: string; ssh: string; agents: Record<string, boolean> } | null>(null)
-  const [qr, setQr] = useState<{ kind: string; url: string; qr: string }[]>([])
-  useEffect(() => { if (server) void window.mira.servers.qr(server.id).then(setQr) }, [server])
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc) }, [onClose])
 
-  const install = async () => {
-    setError(''); setBusy(true)
-    const r = await window.mira.servers.install(ssh)
-    setBusy(false)
-    if (r.error || !r.command) { setError(r.error ?? 'Could not prepare the setup'); return }
-    onRun(r.command, `Setting up ${ssh.split('@').pop()}`)
-    setStep('installing')
-  }
+  const ready = !!address.trim() && (!who || !!password) && !busy
   const connect = async () => {
-    setError(''); setBusy(true)
-    const r = await window.mira.servers.connect(ssh)
-    setBusy(false)
-    if (r.error || !r.server) { setError(r.error ?? 'Could not connect'); return }
-    setServer(r.server); setStep('done')
+    if (!ready) return
+    setError(''); setPubkey(''); setBusy(true)
+    const r = await window.mira.servers.add(address, who ? password : undefined)
+    setBusy(false); setPassword('')
+    if (r.server) { onAdded(r.server); return }
+    setWho(r.need === 'password' ? r.who ?? '' : '')
+    setError(r.error ?? ''); setPubkey(r.pubkey ?? '')
   }
-  // only SSH : nothing installed, Mira opens terminals and agents on it (in tmux when it has it)
-  const plain = async () => {
-    setError(''); setBusy(true)
-    const r = await window.mira.servers.addSsh(ssh)
-    setBusy(false)
-    if (r.command) onRun(r.command, `Sign in to ${ssh.split('@').pop()}`)
-    if (r.error || !r.server) { setError(r.error ?? 'Could not connect'); setStep('plain'); return }
-    setServer(r.server); setStep('done'); setOnlySsh(true)
-  }
-  const shell = async (run?: string, title = 'Server') => { if (!server) return; const c = await window.mira.servers.shell(server.id, run); if (c) onRun(c, title) }
-  const send = async (path: string) => {
-    if (!server) return
-    const r = await window.mira.servers.sendProject(server.id, path)
-    if (r.error || !r.command) { setError(r.error ?? 'Could not send it'); return }
-    setError(''); onRun(r.command, `Sending ${path.split('/').pop()}`)
-  }
+  // another address is another server : what was asked or said about the first one goes
+  const write = (v: string) => { setAddress(v); setWho(''); setPassword(''); setError(''); setPubkey('') }
+  const copy = () => { void navigator.clipboard.writeText(pubkey).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }) }
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={onClose}>
       <div className="w-[520px] max-w-[94vw] rounded-md border border-line-strong bg-bg shadow-[var(--mira-shadow-float)]" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex h-11 items-center gap-2 border-b border-line px-4">
           <Cloud size={15} className="text-text-2" /><span className="text-title font-semibold text-text">Add a server</span>
-          <span className="ml-3 text-meta text-text-3">{step === 'done' ? 'Ready' : step === 'installing' || step === 'plain' || step === 'address' ? 'Step 2 of 3' : 'Step 1 of 3'}</span>
           <button onClick={onClose} className="ml-auto grid h-7 w-7 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text" aria-label="Close"><X size={14} /></button>
         </div>
         <div className="p-4 text-body text-text-2">
-          {step === 'have' && (
-            <>
-              <p>A server is a computer you rent online. Mira runs your agents on it, so they keep working while this computer is closed, and you drive them from your phone.</p>
-              <div className="mt-4 flex gap-2">
-                <PrimaryButton onClick={() => setStep('address')}>I have a server</PrimaryButton>
-                <SecondaryButton onClick={() => setStep('get')}>Help me get one</SecondaryButton>
-              </div>
-            </>
-          )}
-          {step === 'get' && (
+          {help ? (
             <>
               <ol className="list-decimal space-y-2 pl-5">
                 <li>Rent a small Linux server, a few euros a month: <b>Hetzner</b>, <b>DigitalOcean</b>, <b>OVHcloud</b> or <b>Scaleway</b>. 2 GB of memory is enough.</li>
-                <li>Choose <b>Ubuntu 24.04</b>, and add your <b>SSH key</b> when asked (the provider explains how).</li>
-                <li>Note its address, like <span className="font-mono text-meta text-text">root@203.0.113.7</span>.</li>
-                <li>For your phone from anywhere: install <b>Tailscale</b> on the server, this computer and your phone (free).</li>
+                <li>Choose <b>Ubuntu 24.04</b>. A password or an SSH key both work.</li>
+                <li>Your provider then shows the server&#39;s address, like <span className="font-mono text-meta text-text">203.0.113.7</span>, and its password if you chose one.</li>
               </ol>
-              <div className="mt-4 flex gap-2"><PrimaryButton onClick={() => setStep('address')}>I have it</PrimaryButton><SecondaryButton onClick={() => setStep('have')}>Back</SecondaryButton></div>
+              <div className="mt-4 flex gap-2"><PrimaryButton onClick={() => setHelp(false)}>I have it</PrimaryButton></div>
             </>
-          )}
-          {step === 'address' && (
+          ) : (
             <>
-              <p>The server&#39;s SSH address. Mira connects with your SSH key; if the server asks for a password, you type it in the terminal tab Mira opens.</p>
-              <input autoFocus value={ssh} onChange={(e) => setSsh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ssh.trim() && void install()} placeholder="root@203.0.113.7" spellCheck={false}
-                className="mt-3 h-9 w-full rounded-sm border border-line-strong bg-transparent px-3 font-mono text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
-              {error && <div className="mt-2 text-meta text-bad">{error}</div>}
-              <div className="mt-4 flex gap-2"><PrimaryButton disabled={!ssh.trim() || busy} onClick={() => void install()}>Set it up</PrimaryButton><SecondaryButton disabled={!ssh.trim() || busy} onClick={() => void plain()}>Only connect over SSH</SecondaryButton><SecondaryButton onClick={() => setStep('have')}>Back</SecondaryButton></div>
-              <p className="mt-3 text-meta text-text-3"><b className="font-medium text-text-2">Set it up</b>: Mira installs Node.js if needed and mira-serve in your home folder, keeps it running after a reboot, and lists the agents it finds. You can then follow its agents from your phone and see how full it is.</p>
-              <p className="mt-1.5 text-meta text-text-3"><b className="font-medium text-text-2">Only connect over SSH</b>: nothing is installed. The server shows in the sidebar with its projects; its terminals and agents run in tmux there, so they go on when the connection drops.</p>
-            </>
-          )}
-          {step === 'installing' && (
-            <>
-              <p>Mira is setting up the server in a new terminal tab. Answer there if it asks (trust the server, a password). It ends with <span className="font-mono text-meta text-text">MIRA-SERVER-READY</span>.</p>
-              {error && <div className="mt-2 text-meta text-bad">{error}</div>}
-              <div className="mt-4 flex gap-2"><PrimaryButton disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton><SecondaryButton onClick={() => setStep('address')}>Back</SecondaryButton></div>
-            </>
-          )}
-          {step === 'plain' && (
-            <>
-              <p>{error || 'Sign in to the server in its terminal tab, then Connect.'}</p>
-              <div className="mt-4 flex gap-2"><PrimaryButton disabled={busy} onClick={() => void plain()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton><SecondaryButton onClick={() => { setError(''); setStep('address') }}>Back</SecondaryButton></div>
-            </>
-          )}
-          {step === 'done' && server && onlySsh && (
-            <>
-              <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is in the sidebar, under Remote projects.</div>
-              <p className="mt-2">Open it there to see its projects, and start a terminal or an agent in one. {Object.values(server.agents).some(Boolean) ? `Agents found: ${AGENTS.filter(([id]) => server.agents[id]).map(([, l]) => l).join(', ')}.` : 'No agent is installed on it yet: open a terminal on it to install one.'}</p>
-              <div className="mt-4 flex gap-2"><PrimaryButton onClick={onClose}>Done</PrimaryButton></div>
-            </>
-          )}
-          {step === 'done' && server && !onlySsh && (
-            <>
-              <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is ready.</div>
-              <div className="mt-4 text-meta font-medium text-text">Agents on the server</div>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {AGENTS.map(([id, label, cmd]) => server.agents[id]
-                  ? <button key={id} onClick={() => void shell(cmd, `${label} on ${server.name}`)} className="h-7 rounded-sm border border-line-strong px-2.5 text-meta text-text hover:bg-surface-2" title="Open it on the server to sign in once">{label} ✓</button>
-                  : <span key={id} className="flex h-7 items-center rounded-sm border border-line px-2.5 text-meta text-text-3">{label}</span>)}
-              </div>
-              <p className="mt-1.5 text-meta text-text-3">Click an agent to open it on the server and sign in once. To install another, open a terminal on the server.</p>
-              <div className="mt-4 text-meta font-medium text-text">Send a project</div>
-              <div className="mt-1.5 flex flex-wrap gap-2">{projects.filter((p) => p.git).map((p) => <button key={p.id} onClick={() => void send(p.path)} className="h-7 rounded-sm border border-line-strong px-2.5 text-meta text-text-2 hover:bg-surface-2 hover:text-text">{p.name}</button>)}</div>
-              <p className="mt-1.5 text-meta text-text-3">Cloned on the server from its git remote (a private repository needs the server signed in to GitHub).</p>
-              {qr.length > 0 && (
+              <p>The address your provider gave you for the server.</p>
+              <input autoFocus value={address} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="203.0.113.7" spellCheck={false} aria-label="Server address" className={`mt-3 font-mono ${field}`} />
+              {who && (
                 <>
-                  <div className="mt-4 text-meta font-medium text-text">Your phone</div>
-                  <div className="mt-2 flex gap-3">{qr.map((u) => <div key={u.url} className="flex w-32 flex-col items-center gap-1 text-center"><img src={u.qr} alt={`QR code for ${u.url}`} className="h-28 w-28 rounded-sm bg-white p-1" /><span className="text-meta text-text-2">{u.kind === 'tailscale' ? 'From anywhere' : 'Server network'}</span></div>)}</div>
+                  <p className="mt-4"><span className="font-mono text-meta text-text">{who}</span> asks for its password: the one your provider sent you, or the one you chose.</p>
+                  <input autoFocus type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="Password" aria-label="Server password" className={`mt-3 ${field}`} />
+                  <p className="mt-2 text-meta text-text-3">Used once: Mira adds this computer&#39;s SSH key to the server, so the password is not asked again. Mira does not keep it.</p>
                 </>
               )}
-              {error && <div className="mt-2 text-meta text-bad">{error}</div>}
-              <div className="mt-4 flex gap-2"><PrimaryButton onClick={onClose}>Done</PrimaryButton><SecondaryButton onClick={() => void shell(undefined, server.name)}>Open a terminal on the server</SecondaryButton></div>
+              {error && <div className="mt-3 text-meta text-bad">{error}</div>}
+              {pubkey && (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate rounded-sm border border-line px-2 py-1.5 font-mono text-meta text-text-2" title={pubkey}>{pubkey}</span>
+                  <SecondaryButton onClick={copy}>{copied ? 'Copied' : 'Copy the key'}</SecondaryButton>
+                </div>
+              )}
+              <div className="mt-4 flex items-center gap-2">
+                <PrimaryButton disabled={!ready} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton>
+                <button onClick={() => setHelp(true)} className="ml-auto h-7 rounded-sm px-2 text-meta text-text-3 hover:text-text">I do not have a server yet</button>
+              </div>
+              {!who && <p className="mt-3 text-meta text-text-3">Mira signs in as root unless you write another user (<span className="font-mono">ubuntu@203.0.113.7</span>). A port goes after the address (<span className="font-mono">203.0.113.7:2222</span>), and the whole <span className="font-mono">ssh …</span> command your provider shows works too.</p>}
             </>
           )}
         </div>

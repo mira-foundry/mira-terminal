@@ -1,6 +1,6 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { isVoiceKey, keyLabel, parseKey } from './voicekey'
-import { WhereAgentsRun, type Srv } from './WhereAgentsRun'
+import { WhereAgentsRun } from './WhereAgentsRun'
 import { SideServers } from './SideServers'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
@@ -37,7 +37,7 @@ type Block = { id: string; label: string; color?: string; dir: string; kind?: st
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 // agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
 const HOOKED_DONE = new Set(['claude', 'codex'])
-type TermTab = { key: number; title: string; remote?: { server: string; path?: string; agent?: string }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+type TermTab = { key: number; title: string; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
@@ -165,6 +165,7 @@ export function App() {
         const kept = saved.tabs.filter((t) => !t.projectId || known.has(t.projectId))
         const back = (await Promise.all(kept.map(async (t) => {
           // a tab on a server joins its tmux session again (dropped when the server was removed from Mira)
+          if (t.remote?.job) return null
           if (t.remote) { const c = await window.mira.servers.open(t.remote.server, t.remote.path, t.remote.agent); return c ? { ...t, run: c } : null }
           // the last exchanges of its previous session come back on top of it (not for a plain terminal)
           if (!s.keepRecap) t = { ...t, recap: undefined }
@@ -287,14 +288,21 @@ export function App() {
      already open is shown again rather than joined twice */
   const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
   const goServerTab = (key: number) => { setPage(null); setPicked(null); setCurrent(null); setLay((l) => L.selectTab(l, key), '-'); focusTerm() }
-  const openOnServer = async (s: Srv, path?: string, agent?: string) => {
-    const same = tabs.find((t) => t.remote?.server === s.id && t.remote.path === path && t.remote.agent === agent)
+  const openOnServer = async (s: { id: string; name: string }, path?: string, agent?: string) => {
+    const same = tabs.find((t) => t.remote?.server === s.id && !t.remote.job && t.remote.path === path && t.remote.agent === agent)
     if (same) { goServerTab(same.key); return }
     const c = await window.mira.servers.open(s.id, path, agent)
     if (!c) { say('Mira cannot open this server'); return }
     const where = path ? path.split('/').filter(Boolean).pop() : s.name
     setPage(null); setPicked(null); setCurrent(null)
-    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
+    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent.replace(/^(model|cmd):/, '') : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
+    focusTerm()
+  }
+  /* a job on a server Mira starts in a tab (setting up mira-serve, sending a project) : under its server too, never in
+     the project that was shown ; not opened again at the next launch */
+  const runOnServer = (id: string, command: string, title: string) => {
+    setSettingsOpen(false); setPage(null); setPicked(null); setCurrent(null)
+    addTerm({ title, run: command, remote: { server: id, job: true } }, undefined, null)
     focusTerm()
   }
   const select = (key: number) => { setForceHome(false); setLay((l) => L.selectTab(l, key)); showBlock(key); focusTerm() }
@@ -980,8 +988,9 @@ export function App() {
           ? <button onClick={() => setUpdateAsk(true)} className="flex h-5 items-center gap-1.5 rounded-full bg-accent px-2 font-medium text-accent-text hover:bg-accent-hover"><ArrowUp size={12} strokeWidth={2.2} />Update to {update.version}</button>
           : <span className="tnum">{version ? `v${version}` : ''}</span>}
       </footer>
-      {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
-      {addServer && <AddServer projects={projects} onClose={() => { setAddServer(false); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
+      {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => runOnServer(manage.id, command, title)} />}
+      {/* a server just added shows open in the sidebar, with a terminal on it : its own space, outside the local projects */}
+      {addServer && <AddServer onClose={() => setAddServer(false)} onAdded={(s) => { setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); void openOnServer(s) }} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (
