@@ -31,7 +31,8 @@ const host = arg('--host', process.env.MIRA_HOST ?? conf.host ?? '0.0.0.0')
 
 async function printQr() {
   const urls = addresses(port)
-  if (!urls.length) { console.log(`No network address found. Open http://<this server>:${port}/#t=${conf.token}`); return }
+  // a server you rent has only a public address : the phone reaches it over Tailscale, encrypted, never in clear
+  if (!urls.length) { console.log('This server has no private address. Install Tailscale on it and on your phone (free), then pair again: Mira does not offer it over the open internet, where the pairing code would travel unencrypted.'); return }
   for (const u of urls) {
     const link = `${u.url}/#t=${conf.token}`
     console.log(`\n${u.kind === 'tailscale' ? 'Private network (Tailscale)' : `Network ${u.name}`}: ${u.url}`)

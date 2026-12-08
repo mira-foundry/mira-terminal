@@ -82,7 +82,7 @@ export function QrCodes({ urls, big, server }: { urls: { kind: string; url: stri
       {urls.map((u) => (
         <div key={u.url} className={`flex ${big ? 'w-44' : 'w-32'} flex-col items-center gap-1.5 text-center`}>
           <img src={u.qr} alt={`QR code for ${u.url}`} className={`${big ? 'h-40 w-40 p-2' : 'h-28 w-28 p-1'} rounded-sm bg-white`} />
-          <span className="text-meta text-text-2">{u.kind === 'tailscale' ? 'From anywhere (Tailscale)' : server ? 'Server network' : 'On this Wi-Fi'}</span>
+          <span className="text-meta text-text-2">{u.kind === 'tailscale' ? 'From anywhere (Tailscale)' : server ? 'Server network' : 'On a Wi-Fi you trust'}</span>
         </div>
       ))}
     </div>

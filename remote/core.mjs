@@ -32,12 +32,25 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 export const newToken = () => randomBytes(24).toString('base64url')
 
-/* the addresses a phone can reach : the private network (Tailscale, 100.64.0.0/10) first, then the local network */
+/* A private address : this machine (127.x), a home or office network (10.x, 172.16-31.x, 192.168.x) or Tailscale
+   (100.64.0.0/10). The phone server answers only there : on a public address (a server you rent) the pairing code and
+   every key typed would cross the internet unencrypted. Tailscale encrypts ; a Wi-Fi is as private as its owners. */
+export function privateIp(ip) {
+  const a = String(ip ?? '').replace(/^::ffff:/, '')
+  if (a === '::1') return true
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(a)
+  if (!m) return false
+  const [x, y] = [Number(m[1]), Number(m[2])]
+  return x === 127 || x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127)
+}
+
+/* the addresses a phone can reach : the private network (Tailscale, 100.64.0.0/10) first, then the local network.
+   Never a public one (see privateIp) */
 export function addresses(port) {
   const out = []
   for (const [name, list] of Object.entries(networkInterfaces())) {
     for (const a of list ?? []) {
-      if (a.family !== 'IPv4' || a.internal) continue
+      if (a.family !== 'IPv4' || a.internal || !privateIp(a.address)) continue
       const ts = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)
       out.push({ kind: ts ? 'tailscale' : 'local', name, url: `http://${a.address}:${port}` })
     }
@@ -63,6 +76,8 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   const readBody = (req) => new Promise((resolve) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 1e5) req.destroy() }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')) } catch { resolve({}) } }) })
 
   const server = createServer(async (req, res) => {
+    // reached on a public address : nothing, not even the page (see privateIp)
+    if (!privateIp(req.socket.localAddress)) { req.socket.destroy(); return }
     const url = new URL(req.url ?? '/', 'http://x')
     const path = url.pathname
     // the app itself : public, it holds nothing (the data needs the token)
@@ -115,6 +130,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   /* live terminals : one socket per phone ; it follows one session at a time */
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
   server.on('upgrade', (req, socket, head) => {
+    if (!privateIp(socket.localAddress)) { socket.destroy(); return }
     const url = new URL(req.url ?? '/', 'http://x')
     if (url.pathname !== '/ws' || !ok(url.searchParams.get('t'))) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))

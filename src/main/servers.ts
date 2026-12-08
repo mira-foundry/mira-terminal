@@ -229,7 +229,9 @@ export function registerServers(): void {
   ipcMain.handle('servers:qr', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)
     if (!s) return []
-    return Promise.all(s.urls.map(async (u) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.token}`, { margin: 1, width: 360 }) })))
+    // never a public address : the pairing code would cross the internet unencrypted (Tailscale or a private network only)
+    const near = s.urls.filter((u) => { const h = /^http:\/\/([^:/]+)/.exec(u.url)?.[1] ?? ''; return /^(10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) })
+    return Promise.all(near.map(async (u) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.token}`, { margin: 1, width: 360 }) })))
   })
   ipcMain.handle('servers:remove', (_e, id: string) => { save(load().filter((s) => s.id !== id)); return true })
   // the git projects in the server's home folder (two levels down), for the sidebar : their full paths

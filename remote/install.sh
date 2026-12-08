@@ -59,7 +59,8 @@ EOF
   echo "Running as a service: it starts again after a reboot."
 else
   pkill -f "$DIR/serve.mjs" 2>/dev/null || true
-  nohup "$NODE" "$DIR/serve.mjs" > "$DIR/serve.log" 2>&1 &
+  # its log holds the pairing link : readable by this user only
+  ( umask 077; nohup "$NODE" "$DIR/serve.mjs" > "$DIR/serve.log" 2>&1 & )
   echo "Running in the background (no systemd here: start it again after a reboot with: cd $DIR && node serve.mjs)."
 fi
 sleep 2
@@ -68,7 +69,7 @@ say "4/5  Agents"
 for a in claude codex gemini cursor-agent copilot grok agy; do
   if bash -lc "command -v $a" >/dev/null 2>&1; then echo "  ✓ $a"; else echo "  · $a (not installed)"; fi
 done
-command -v tailscale >/dev/null && echo "  ✓ Tailscale" || echo "  · Tailscale (not installed: your phone reaches this server only on its network)"
+command -v tailscale >/dev/null && echo "  ✓ Tailscale" || echo "  · Tailscale (not installed: your phone reaches this server only through Tailscale, which encrypts; install it here and on your phone)"
 
 say "5/5  Pair your phone"
 cd "$DIR" && "$NODE" serve.mjs pair || true
