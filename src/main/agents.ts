@@ -30,7 +30,7 @@ export const AGENTS = [
 const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'auto' | 'yolo', string[]>>> = {
   claude: { edits: ['--permission-mode', 'acceptEdits'], plan: ['--permission-mode', 'plan'], auto: ['--permission-mode', 'auto'], yolo: ['--dangerously-skip-permissions'] },
   // Codex 0.174 dropped --full-auto : the same thing, written out (writes in the project, asks when it needs more)
-  codex: { edits: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },
+  codex: { edits: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], auto: ['--sandbox', 'workspace-write', '--ask-for-approval', 'never'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },
   gemini: { edits: ['--approval-mode', 'auto_edit'], yolo: ['--yolo'] },
   cursor: { yolo: ['--force'] },
   copilot: { yolo: ['--allow-all-tools'] },
@@ -246,9 +246,11 @@ export function registerAgents(): void {
       const own = await readFile(join(activeDir('claude') || join(homedir(), '.claude'), 'settings.json'), 'utf8').then(JSON.parse).catch(() => ({}))
       const cfg: Record<string, unknown> = {}
       const perms: Record<string, unknown> = {}
-      if (st.blockWritesOutside) perms.blockWritesOutsideWorkingDirectories = true
-      if (st.blockReadsOutside) perms.blockReadsOutsideWorkingDirectories = true
-      if (st.askBeforeDelete) perms.ask = ['Bash(rm *)', 'Bash(rm -rf *)', 'Bash(git clean *)', 'Bash(git reset --hard *)']
+      // auto means auto : Claude's own guard decides, Mira adds no prompt of its own (the secrets stay out of reach)
+      const auto = mode === 'auto'
+      if (st.blockWritesOutside && !auto) perms.blockWritesOutsideWorkingDirectories = true
+      if (st.blockReadsOutside && !auto) perms.blockReadsOutsideWorkingDirectories = true
+      if (st.askBeforeDelete && !auto) perms.ask = ['Bash(rm *)', 'Bash(rm -rf *)', 'Bash(git clean *)', 'Bash(git reset --hard *)']
       // secrets stay out of reach : .env files, private keys, SSH and cloud credentials
       if (st.protectSecrets) perms.deny = ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/id_rsa*)', 'Read(**/id_ed25519*)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.gnupg/**)']
       // its task tools need no prompt : they only touch the project's own board

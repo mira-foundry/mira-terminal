@@ -345,7 +345,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
             <>
               <Card title="Defaults">
                 {L('defaultAgent', 'Default agent', kbd('Opened by ⌘⌥T and listed first in the new tab menu.'), <Choice value={s.defaultAgent} options={agents.filter((a) => a.installed).map((a) => [a.id, a.label] as [string, string])} set={(v) => set({ defaultAgent: v })} />)}
-                {L('agentMode', 'Permissions for all agents', s.agentMode === 'yolo' ? 'Agents run commands and edit files without asking. Only in trusted projects.' : s.agentMode === 'auto' ? 'Claude Code and Antigravity decide what is safe and ask only for the rest. The other agents ask first.' : 'What agents may do without asking you. Each agent can differ below.',
+                {L('agentMode', 'Permissions for all agents', s.agentMode === 'yolo' ? 'Agents run commands and edit files without asking. Only in trusted projects.' : s.agentMode === 'auto' ? 'Claude Code, Codex and Antigravity work without asking: Claude and Antigravity judge what is safe, Codex stays in the project. Mira adds no prompt of its own. The other agents ask first.' : 'What agents may do without asking you. Each agent can differ below.',
                   <Choice value={s.agentMode} options={([['default', 'Ask first'], ['edits', 'Accept edits'], ['plan', 'Plan only'], ['auto', 'Auto'], ['yolo', 'Skip all prompts']] as [string, string][]).filter(([v]) => v !== 'yolo' || !s.lockYolo)} danger="yolo" set={(v) => set({ agentMode: v as Settings['agentMode'] })} />)}
               </Card>
               <Card title="Protections">
@@ -363,7 +363,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
               </Card>
               {agents.filter((a) => a.installed).map((a) => {
                 const c = s.agents[a.id]
-                const modes: [string, string][] = [['inherit', 'Same as all'], ['default', 'Ask first'], ['edits', 'Accept edits'], ...(a.id === 'claude' ? [['plan', 'Plan only'] as [string, string]] : []), ...(a.id === 'claude' || a.id === 'antigravity' ? [['auto', 'Auto'] as [string, string]] : []), ['yolo', 'Skip all prompts']]
+                const modes: [string, string][] = [['inherit', 'Same as all'], ['default', 'Ask first'], ['edits', 'Accept edits'], ...(a.id === 'claude' ? [['plan', 'Plan only'] as [string, string]] : []), ...(a.id === 'claude' || a.id === 'codex' || a.id === 'antigravity' ? [['auto', 'Auto'] as [string, string]] : []), ['yolo', 'Skip all prompts']]
                 return (
                   <Card key={a.id} id={`agent-${a.id}`} flash={flash} title={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}<span className="font-mono text-meta text-text-3">{a.path?.replace(/^\/Users\/[^/]+/, '~')}</span></span>}>
                     <AgentAccounts agent={a.id} label={a.label} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />
