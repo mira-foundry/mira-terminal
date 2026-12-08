@@ -225,6 +225,8 @@ export function registerAgents(): void {
     if (kept && (kept === 'default' || FLAGS[id]?.[kept as keyof (typeof FLAGS)[string]])) mode = kept as typeof mode
     // never skip prompts in a project the user has not trusted, or when it is locked
     if (mode === 'yolo' && (st.lockYolo || !root || !isTrusted(root))) mode = 'default'
+    // Auto works without asking : only in a project the user trusts (a repository just cloned starts in the default mode)
+    if (mode === 'auto' && (!root || !isTrusted(root))) mode = 'default'
     const flags = FLAGS[id]?.[mode] ?? []
     const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`
     const extra: string[] = []
