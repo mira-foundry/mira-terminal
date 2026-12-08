@@ -1,0 +1,124 @@
+/* The sidebar's servers, like folders above the projects : each one with its state (a dot), its git projects once opened,
+   and the tabs open on it. A terminal or an agent on a server runs there in tmux (when the server has it), so it goes on
+   when the connection drops or this computer sleeps ; opening it again joins it. Checking each server once a minute keeps
+   its SSH connection open. */
+import { useEffect, useRef, useState } from 'react'
+import { Cloud, FolderGit2, Plus, Settings2, SquareTerminal, X } from 'lucide-react'
+import { useServers, stateLabel, type Srv } from './WhereAgentsRun'
+
+export type ServerTab = { key: number; title: string; remote: { server: string; path?: string; agent?: string } }
+
+const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
+const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
+const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p
+const OPEN = 'mira.servers.open'
+
+export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onManage }: {
+  tabs: ServerTab[]; active: number
+  // a terminal (agent undefined) or an agent on the server, in one of its projects or its home folder
+  onOpen: (s: Srv, path?: string, agent?: string) => void
+  onTab: (key: number) => void; onClose: (key: number) => void
+  onAdd: () => void; onManage: (s: { id: string; name: string }) => void
+}) {
+  const { servers, state, reload } = useServers(false)
+  // which servers are open, kept between launches
+  const [open, setOpen] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(OPEN) ?? '[]')) } catch { return new Set() } })
+  useEffect(() => { try { localStorage.setItem(OPEN, JSON.stringify([...open])) } catch { /* private mode */ } }, [open])
+  const [fold, setFold] = useState(false)
+  // each open server's projects, read once it is opened (and again with the menu's Refresh)
+  const [projects, setProjects] = useState<Record<string, string[] | null | undefined>>({})
+  const read = (id: string) => { setProjects((p) => ({ ...p, [id]: undefined })); void window.mira.servers.projects(id).then((l) => setProjects((p) => ({ ...p, [id]: l }))) }
+  useEffect(() => { for (const s of servers) if (open.has(s.id) && !(s.id in projects)) read(s.id) }, [servers, open])
+  // the + menu of a server or of one of its projects
+  const [menu, setMenu] = useState<{ s: Srv; path?: string; top: number; left: number } | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const out = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setMenu(null) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(null) }
+    window.addEventListener('mousedown', out); window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc) }
+  }, [menu])
+  // a server added or forgotten elsewhere (Add a server, Manage) shows here at once
+  useEffect(() => { const f = () => reload(); window.addEventListener('mira-servers-changed', f); return () => window.removeEventListener('mira-servers-changed', f) }, [])
+  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const showMenu = (e: React.MouseEvent, s: Srv, path?: string) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, path, top: r.bottom + 4, left: r.left }) }
+  const plus = 'hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text'
+
+  return (
+    <>
+      <div className="group mt-6 flex h-8 items-center gap-1 pr-2 pl-[17px]">
+        <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text">
+          Servers
+          <svg width="8" height="8" viewBox="0 0 8 8" className={`text-text-2 transition-transform ${fold ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
+        </button>
+        <button onClick={onAdd} title="Add a server" className="nodrag ml-auto inline-grid h-6 w-6 place-items-center rounded-sm text-text-2 hover:bg-surface-2 hover:text-text"><Plus size={14} /></button>
+      </div>
+      {!fold && (
+        <div className="flex max-h-[40%] shrink-0 flex-col gap-0.5 overflow-y-auto px-2">
+          {!servers.length && <button onClick={onAdd} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-body text-text-3 hover:bg-surface-1 hover:text-text-2"><Cloud size={15} />Add a VPS or a server</button>}
+          {servers.map((s) => {
+            const on = open.has(s.id)
+            const own = tabs.filter((t) => t.remote.server === s.id)
+            const list = projects[s.id]
+            return (
+              <div key={s.id} className="group/s mb-0.5">
+                <div onClick={() => toggle(s.id)} title={`${s.ssh} · ${stateLabel(state[s.id])}`}
+                  className="flex h-8 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body hover:bg-surface-1">
+                  <span className="relative shrink-0 text-text-2"><Cloud size={15} /><i className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-chrome ${dot(state[s.id])}`} /></span>
+                  <span className="min-w-0 truncate text-text">{s.name}</span>
+                  <svg width="8" height="8" viewBox="0 0 8 8" className={`shrink-0 text-text-3 transition-transform ${on ? '' : '-rotate-90'}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
+                  <span className="flex-1" />
+                  {own.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/s:hidden">{own.length}</span>}
+                  <button onClick={(e) => showMenu(e, s)} title="Open a terminal or an agent on it" className={`${plus} group-hover/s:grid`}><Plus size={12} /></button>
+                </div>
+                {on && (
+                  <div className="ml-3">
+                    {/* the tabs open on this server */}
+                    {own.map((t) => (
+                      <div key={t.key} className="group/t relative">
+                        <div onClick={() => onTab(t.key)} className={`flex h-7 cursor-default items-center gap-2 rounded-sm pr-7 pl-2 text-body ${t.key === active ? 'bg-surface-1 text-text' : 'text-text-2 hover:bg-surface-1'}`}>
+                          <SquareTerminal size={14} className="shrink-0 text-text-3" /><span className="min-w-0 truncate">{t.title}</span>
+                        </div>
+                        <button onClick={() => onClose(t.key)} title="Close (it goes on running on the server, in tmux)"
+                          className="absolute top-1/2 right-1.5 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 opacity-0 hover:bg-surface-3 hover:text-text group-hover/t:opacity-100"><X size={12} /></button>
+                      </div>
+                    ))}
+                    {/* its git projects : a click opens a terminal in it, + an agent */}
+                    {list === undefined && <div className="flex h-7 items-center pl-2 text-meta text-text-3">Reading its projects…</div>}
+                    {list === null && <div className="flex h-7 items-center pl-2 text-meta text-text-3">{state[s.id] === 'unreachable' ? 'Out of reach' : 'Could not read its projects'}</div>}
+                    {list?.length === 0 && <div className="flex h-7 items-center pl-2 text-meta text-text-3">No git project in its home folder</div>}
+                    {list?.map((p) => (
+                      <div key={p} className="group/p flex h-7 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body hover:bg-surface-1" onClick={() => onOpen(s, p)} title={`${p} · click for a terminal in it`}>
+                        <FolderGit2 size={14} className="shrink-0 text-text-3" /><span className="min-w-0 flex-1 truncate text-text-2">{base(p)}</span>
+                        <button onClick={(e) => showMenu(e, s, p)} title="Open a terminal or an agent in it" className={`${plus} group-hover/p:grid`}><Plus size={12} /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {menu && (
+        <div ref={box} style={{ top: Math.min(menu.top, window.innerHeight - 280), left: menu.left }} className="fixed z-50 w-56 rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
+          <div className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
+          <button onClick={() => { onOpen(menu.s, menu.path); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><SquareTerminal size={14} />Terminal</button>
+          {Object.keys(AGENT_LABEL).filter((a) => menu.s.agents[a]).map((a) => (
+            <button key={a} onClick={() => { onOpen(menu.s, menu.path, a); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Plus size={14} />{AGENT_LABEL[a]}</button>
+          ))}
+          {!menu.path && (
+            <>
+              <div className="my-1 h-px bg-line" />
+              <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
+              {menu.s.plain
+                ? <button onClick={() => { void window.mira.servers.remove(menu.s.id).then(reload); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-bad">Remove from Mira</button>
+                : <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}

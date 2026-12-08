@@ -8,7 +8,8 @@ import { PrimaryButton, SecondaryButton } from './ui'
 const AGENTS: [string, string, string][] = [['claude', 'Claude Code', 'claude'], ['codex', 'Codex', 'codex'], ['gemini', 'Gemini CLI', 'gemini'], ['cursor', 'Cursor', 'cursor-agent'], ['copilot', 'Copilot', 'copilot'], ['grok', 'Grok', 'grok'], ['antigravity', 'Antigravity', 'agy']]
 
 export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[]; onClose: () => void; onRun: (command: string, title: string) => void }) {
-  const [step, setStep] = useState<'have' | 'get' | 'address' | 'installing' | 'done'>('have')
+  const [step, setStep] = useState<'have' | 'get' | 'address' | 'installing' | 'plain' | 'done'>('have')
+  const [onlySsh, setOnlySsh] = useState(false)
   const [ssh, setSsh] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,6 +33,15 @@ export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[
     if (r.error || !r.server) { setError(r.error ?? 'Could not connect'); return }
     setServer(r.server); setStep('done')
   }
+  // only SSH : nothing installed, Mira opens terminals and agents on it (in tmux when it has it)
+  const plain = async () => {
+    setError(''); setBusy(true)
+    const r = await window.mira.servers.addSsh(ssh)
+    setBusy(false)
+    if (r.command) onRun(r.command, `Sign in to ${ssh.split('@').pop()}`)
+    if (r.error || !r.server) { setError(r.error ?? 'Could not connect'); setStep('plain'); return }
+    setServer(r.server); setStep('done'); setOnlySsh(true)
+  }
   const shell = async (run?: string, title = 'Server') => { if (!server) return; const c = await window.mira.servers.shell(server.id, run); if (c) onRun(c, title) }
   const send = async (path: string) => {
     if (!server) return
@@ -45,7 +55,7 @@ export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[
       <div className="w-[520px] max-w-[94vw] rounded-md border border-line-strong bg-bg shadow-[var(--mira-shadow-float)]" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex h-11 items-center gap-2 border-b border-line px-4">
           <Cloud size={15} className="text-text-2" /><span className="text-title font-semibold text-text">Add a server</span>
-          <span className="ml-3 text-meta text-text-3">{step === 'done' ? 'Ready' : step === 'installing' ? 'Step 2 of 3' : step === 'address' ? 'Step 2 of 3' : 'Step 1 of 3'}</span>
+          <span className="ml-3 text-meta text-text-3">{step === 'done' ? 'Ready' : step === 'installing' || step === 'plain' || step === 'address' ? 'Step 2 of 3' : 'Step 1 of 3'}</span>
           <button onClick={onClose} className="ml-auto grid h-7 w-7 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text" aria-label="Close"><X size={14} /></button>
         </div>
         <div className="p-4 text-body text-text-2">
@@ -75,8 +85,9 @@ export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[
               <input autoFocus value={ssh} onChange={(e) => setSsh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ssh.trim() && void install()} placeholder="root@203.0.113.7" spellCheck={false}
                 className="mt-3 h-9 w-full rounded-sm border border-line-strong bg-transparent px-3 font-mono text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
               {error && <div className="mt-2 text-meta text-bad">{error}</div>}
-              <div className="mt-4 flex gap-2"><PrimaryButton disabled={!ssh.trim() || busy} onClick={() => void install()}>Set it up</PrimaryButton><SecondaryButton onClick={() => setStep('have')}>Back</SecondaryButton></div>
-              <p className="mt-3 text-meta text-text-3">Mira installs Node.js if needed and mira-serve in your home folder, keeps it running after a reboot, and lists the agents it finds. Nothing else on the server changes.</p>
+              <div className="mt-4 flex gap-2"><PrimaryButton disabled={!ssh.trim() || busy} onClick={() => void install()}>Set it up</PrimaryButton><SecondaryButton disabled={!ssh.trim() || busy} onClick={() => void plain()}>Only connect over SSH</SecondaryButton><SecondaryButton onClick={() => setStep('have')}>Back</SecondaryButton></div>
+              <p className="mt-3 text-meta text-text-3"><b className="font-medium text-text-2">Set it up</b>: Mira installs Node.js if needed and mira-serve in your home folder, keeps it running after a reboot, and lists the agents it finds. You can then follow its agents from your phone and see how full it is.</p>
+              <p className="mt-1.5 text-meta text-text-3"><b className="font-medium text-text-2">Only connect over SSH</b>: nothing is installed. The server shows in the sidebar with its projects; its terminals and agents run in tmux there, so they go on when the connection drops.</p>
             </>
           )}
           {step === 'installing' && (
@@ -86,7 +97,20 @@ export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[
               <div className="mt-4 flex gap-2"><PrimaryButton disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton><SecondaryButton onClick={() => setStep('address')}>Back</SecondaryButton></div>
             </>
           )}
-          {step === 'done' && server && (
+          {step === 'plain' && (
+            <>
+              <p>{error || 'Sign in to the server in its terminal tab, then Connect.'}</p>
+              <div className="mt-4 flex gap-2"><PrimaryButton disabled={busy} onClick={() => void plain()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton><SecondaryButton onClick={() => { setError(''); setStep('address') }}>Back</SecondaryButton></div>
+            </>
+          )}
+          {step === 'done' && server && onlySsh && (
+            <>
+              <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is in the sidebar, under Servers.</div>
+              <p className="mt-2">Open it there to see its projects, and start a terminal or an agent in one. {Object.values(server.agents).some(Boolean) ? `Agents found: ${AGENTS.filter(([id]) => server.agents[id]).map(([, l]) => l).join(', ')}.` : 'No agent is installed on it yet: open a terminal on it to install one.'}</p>
+              <div className="mt-4 flex gap-2"><PrimaryButton onClick={onClose}>Done</PrimaryButton></div>
+            </>
+          )}
+          {step === 'done' && server && !onlySsh && (
             <>
               <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is ready.</div>
               <div className="mt-4 text-meta font-medium text-text">Agents on the server</div>

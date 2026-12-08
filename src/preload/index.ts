@@ -82,7 +82,7 @@ const mira = {
   },
   // servers : machines where mira-serve keeps agents working while this computer is closed
   servers: {
-    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; addedAt: number }[]>,
+    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; addedAt: number; plain?: boolean }[]>,
     install: (ssh: string) => ipcRenderer.invoke('servers:install', ssh) as Promise<{ command?: string; error?: string }>,
     connect: (ssh: string) => ipcRenderer.invoke('servers:connect', ssh) as Promise<{ server?: { id: string; name: string; ssh: string; agents: Record<string, boolean> }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
@@ -93,7 +93,10 @@ const mira = {
     details: (id: string) => ipcRenderer.invoke('servers:details', id) as Promise<{ error?: string; machine?: { cpus: number; load: number; memTotal: number; memAvailable: number; diskTotal: number; diskFree: number; agentsMem: number; sessions: number }; projects?: { path: string; name: string; bytes: number }[]; agents?: Record<string, boolean> }>,
     localSizes: () => ipcRenderer.invoke('servers:localSizes') as Promise<Record<string, number>>,
     usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number } | null>,
-    removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>
+    removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>,
+    addSsh: (ssh: string) => ipcRenderer.invoke('servers:addSsh', ssh) as Promise<{ server?: { id: string; name: string; ssh: string; agents: Record<string, boolean> }; error?: string; command?: string }>,
+    projects: (id: string) => ipcRenderer.invoke('servers:projects', id) as Promise<string[] | null>,
+    open: (id: string, path?: string, agent?: string) => ipcRenderer.invoke('servers:open', id, path, agent) as Promise<string | null>
   },
   // the phone : the addresses this computer serves Mira on, each with its QR code, and a new pairing code
   remote: {

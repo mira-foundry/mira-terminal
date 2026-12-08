@@ -1,6 +1,7 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { isVoiceKey, keyLabel, parseKey } from './voicekey'
-import { WhereAgentsRun } from './WhereAgentsRun'
+import { WhereAgentsRun, type Srv } from './WhereAgentsRun'
+import { SideServers } from './SideServers'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -36,7 +37,7 @@ type Block = { id: string; label: string; color?: string; dir: string; kind?: st
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 // agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
 const HOOKED_DONE = new Set(['claude', 'codex'])
-type TermTab = { key: number; title: string; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+type TermTab = { key: number; title: string; remote?: { server: string; path?: string; agent?: string }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
@@ -162,7 +163,9 @@ export function App() {
       if (saved?.tabs?.length) {
         const known = new Set(sorted.map((p) => p.id))
         const kept = saved.tabs.filter((t) => !t.projectId || known.has(t.projectId))
-        const back = await Promise.all(kept.map(async (t) => {
+        const back = (await Promise.all(kept.map(async (t) => {
+          // a tab on a server joins its tmux session again (dropped when the server was removed from Mira)
+          if (t.remote) { const c = await window.mira.servers.open(t.remote.server, t.remote.path, t.remote.agent); return c ? { ...t, run: c } : null }
           // the last exchanges of its previous session come back on top of it (not for a plain terminal)
           if (!s.keepRecap) t = { ...t, recap: undefined }
           t = { ...t, prev: t.recap?.length ? t.recap : undefined }
@@ -176,7 +179,7 @@ export function App() {
           // and comes back in the permission mode it was left in (switched with Shift+Tab)
           const c = await window.mira.agents.command(t.agent!, root, { id: session, resume, mode: t.mode, copy: t.copy ? t.cwd : undefined })
           return { ...t, session, run: c?.command, yolo: c?.mode === 'yolo' }
-        }))
+        }))).filter((t): t is NonNullable<typeof t> => !!t)
         nextKey = Math.max(nextKey, ...back.map((t) => t.key + 1))
         const keys = new Set([MAP_KEY, ...back.map((t) => t.key)])
         const lays: Record<string, L.Layout> = {}
@@ -280,6 +283,20 @@ export function App() {
   const showBlock = (key: number) => { const b = tabs.find((x) => x.key === key)?.block; if (b) setTimeout(() => postToMap({ type: 'mira:show', id: b.id }), 80) }
   // the picked tab's terminal takes the keyboard (see TerminalView), once its pane is shown
   const focusTerm = () => setTimeout(() => window.dispatchEvent(new Event('mira-focus-term')))
+  /* a terminal or an agent on a server : a tab of the home space, shown under its server in the sidebar. The same one
+     already open is shown again rather than joined twice */
+  const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
+  const goServerTab = (key: number) => { setPage(null); setPicked(null); setCurrent(null); setLay((l) => L.selectTab(l, key), '-'); focusTerm() }
+  const openOnServer = async (s: Srv, path?: string, agent?: string) => {
+    const same = tabs.find((t) => t.remote?.server === s.id && t.remote.path === path && t.remote.agent === agent)
+    if (same) { goServerTab(same.key); return }
+    const c = await window.mira.servers.open(s.id, path, agent)
+    if (!c) { say('Mira cannot open this server'); return }
+    const where = path ? path.split('/').filter(Boolean).pop() : s.name
+    setPage(null); setPicked(null); setCurrent(null)
+    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
+    focusTerm()
+  }
   const select = (key: number) => { setForceHome(false); setLay((l) => L.selectTab(l, key)); showBlock(key); focusTerm() }
   // the map lives in the right panel ; it moves into a pane only when asked from a pane's + menu
   const showMap = (into?: string) => {
@@ -738,6 +755,10 @@ export function App() {
             <Row active={page === 'todo'} onClick={() => showTodo()} icon={<ListTodo size={16} />} hint={todoTotal || undefined}>Tasks</Row>
             <Row active={page === 'reviews'} onClick={() => { setPage('reviews'); setPicked(null) }} icon={<GitPullRequest size={16} />} hint={prTotal || undefined}>Reviews</Row>
           </div>
+          {/* servers you rent (VPS) : like folders, with their projects and the tabs open on them */}
+          <SideServers tabs={tabs.filter((t): t is TermTab & { remote: NonNullable<TermTab['remote']> } => !!t.remote)} active={current ? -1 : active}
+            onOpen={(s, path, agent) => void openOnServer(s, path, agent)} onTab={goServerTab} onClose={(k) => void closeTab(k)}
+            onAdd={() => setAddServer(true)} onManage={setManage} />
           <div className="group mt-6 flex h-8 items-center gap-1 pr-2 pl-[17px]">
             {/* the section's title : same type as the rows, white, a small filled arrow after it */}
             <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text hover:text-text">
@@ -959,8 +980,8 @@ export function App() {
           ? <button onClick={() => setUpdateAsk(true)} className="flex h-5 items-center gap-1.5 rounded-full bg-accent px-2 font-medium text-accent-text hover:bg-accent-hover"><ArrowUp size={12} strokeWidth={2.2} />Update to {update.version}</button>
           : <span className="tnum">{version ? `v${version}` : ''}</span>}
       </footer>
-      {manage && <ManageServer server={manage} projects={projects} onClose={() => setManage(null)} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
-      {addServer && <AddServer projects={projects} onClose={() => setAddServer(false)} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
+      {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
+      {addServer && <AddServer projects={projects} onClose={() => { setAddServer(false); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => { setSettingsOpen(false); addTerm({ title, run: command }) }} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (
