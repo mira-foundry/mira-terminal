@@ -105,7 +105,7 @@ export function AddServer({ projects, onClose, onRun }: { projects: ProjectInfo[
           )}
           {step === 'done' && server && onlySsh && (
             <>
-              <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is in the sidebar, under Servers.</div>
+              <div className="flex items-center gap-2 text-text"><Check size={15} className="text-ok" />{server.name} is in the sidebar, under Remote projects.</div>
               <p className="mt-2">Open it there to see its projects, and start a terminal or an agent in one. {Object.values(server.agents).some(Boolean) ? `Agents found: ${AGENTS.filter(([id]) => server.agents[id]).map(([, l]) => l).join(', ')}.` : 'No agent is installed on it yet: open a terminal on it to install one.'}</p>
               <div className="mt-4 flex gap-2"><PrimaryButton onClick={onClose}>Done</PrimaryButton></div>
             </>

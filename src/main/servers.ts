@@ -111,7 +111,7 @@ export function registerServers(): void {
     const s = load().find((x) => x.id === id)
     if (!s) return null
     if (path !== undefined && (typeof path !== 'string' || !/^\/[A-Za-z0-9._/ -]*$/.test(path))) return null
-    if (agent !== undefined && !(agent in SERVER_AGENTS)) return null
+    if (agent !== undefined && (typeof agent !== 'string' || !Object.hasOwn(SERVER_AGENTS, agent))) return null
     const run = agent ? SERVER_AGENTS[agent] : ''
     const name = `mira-${(path ? basename(path) : 'home').replace(/[^A-Za-z0-9_-]/g, '-')}-${agent || 'shell'}`
     const then = run ? `${run}; exec $SHELL -l` : ''

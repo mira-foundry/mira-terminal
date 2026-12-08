@@ -1,4 +1,4 @@
-/* The sidebar's servers, like folders above the projects : each one with its state (a dot), its git projects once opened,
+/* Remote projects : the machines you work on over SSH (a VPS, a virtual machine), like folders above the local projects : each one with its state (a dot), its git projects once opened,
    and the tabs open on it. A terminal or an agent on a server runs there in tmux (when the server has it), so it goes on
    when the connection drops or this computer sleeps ; opening it again joins it. Checking each server once a minute keeps
    its SSH connection open. */
@@ -49,14 +49,14 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
     <>
       <div className="group mt-6 flex h-8 items-center gap-1 pr-2 pl-[17px]">
         <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text">
-          Servers
+          Remote projects
           <svg width="8" height="8" viewBox="0 0 8 8" className={`text-text-2 transition-transform ${fold ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
         </button>
-        <button onClick={onAdd} title="Add a server" className="nodrag ml-auto inline-grid h-6 w-6 place-items-center rounded-sm text-text-2 hover:bg-surface-2 hover:text-text"><Plus size={14} /></button>
+        <button onClick={onAdd} title="Add a remote machine" className="nodrag ml-auto inline-grid h-6 w-6 place-items-center rounded-sm text-text-2 hover:bg-surface-2 hover:text-text"><Plus size={14} /></button>
       </div>
       {!fold && (
         <div className="flex max-h-[40%] shrink-0 flex-col gap-0.5 overflow-y-auto px-2">
-          {!servers.length && <button onClick={onAdd} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-body text-text-3 hover:bg-surface-1 hover:text-text-2"><Cloud size={15} />Add a VPS or a server</button>}
+          {!servers.length && <button onClick={onAdd} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-body text-text-3 hover:bg-surface-1 hover:text-text-2"><Cloud size={15} />Add a remote machine (VPS)</button>}
           {servers.map((s) => {
             const on = open.has(s.id)
             const own = tabs.filter((t) => t.remote.server === s.id)
