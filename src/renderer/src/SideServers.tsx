@@ -66,7 +66,7 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
 
   return (
     <>
-      <div className="group mt-6 flex h-8 items-center gap-1 pr-2 pl-[17px]">
+      <div className="group mt-4 flex h-8 items-center gap-1 pr-2 pl-[17px]">
         <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text">
           Remote projects
           <svg width="8" height="8" viewBox="0 0 8 8" className={`text-text-2 transition-transform ${fold ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>

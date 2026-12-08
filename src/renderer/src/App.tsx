@@ -5,7 +5,7 @@ import { SideServers } from './SideServers'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
+import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Smartphone, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
 import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
@@ -24,6 +24,7 @@ import { KindIcon } from './kinds'
 import { type Part } from './tasks'
 import { TodoPage, isOpen, type TodoFilter } from './TodoPage'
 import { ReviewsPage } from './ReviewsPage'
+import { PhonePage } from './PhonePage'
 import { Backdrop } from './Backdrop'
 import { SideProjects, stClass, projectState, useDragScroll } from './SideProjects'
 import type { Idea, Pull, Reviews, Task } from '../../preload'
@@ -96,7 +97,7 @@ export function App() {
   // read from the map file at once (the map itself may not be open), then kept fresh by the map's own messages
   useEffect(() => { setParts([]); if (current) void window.mira.map.blocks(current.path).then((l) => setParts(l.map((b) => ({ id: b.id, label: b.label, kind: b.kind })))) }, [current?.id])
   // the pages of the sidebar's top : every project's to-do, the pull requests to review
-  const [page, setPage] = useState<'todo' | 'reviews' | null>(null)
+  const [page, setPage] = useState<'todo' | 'reviews' | 'phone' | null>(null)
   const [addServer, setAddServer] = useState(false)
   const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
   // Settings › Phone & servers opens these windows too
@@ -762,12 +763,14 @@ export function App() {
           <div className="mt-0.5 flex flex-col gap-0.5 px-2">
             <Row active={page === 'todo'} onClick={() => showTodo()} icon={<ListTodo size={16} />} hint={todoTotal || undefined}>Tasks</Row>
             <Row active={page === 'reviews'} onClick={() => { setPage('reviews'); setPicked(null) }} icon={<GitPullRequest size={16} />} hint={prTotal || undefined}>Reviews</Row>
+            {/* the phone : its codes to scan, the phones connected, and what keeps this computer reachable */}
+            <Row active={page === 'phone'} onClick={() => { setPage('phone'); setPicked(null) }} icon={<Smartphone size={16} />}>Phone</Row>
           </div>
           {/* servers you rent (VPS) : like folders, with their projects and the tabs open on them */}
           <SideServers tabs={tabs.filter((t): t is TermTab & { remote: NonNullable<TermTab['remote']> } => !!t.remote)} active={current ? -1 : active}
             onOpen={(s, path, agent) => void openOnServer(s, path, agent)} onTab={goServerTab} onClose={(k) => void closeTab(k)}
             onAdd={() => setAddServer(true)} onManage={setManage} />
-          <div className="group mt-6 flex h-8 items-center gap-1 pr-2 pl-[17px]">
+          <div className="group mt-4 flex h-8 items-center gap-1 pr-2 pl-[17px]">
             {/* the section's title : same type as the rows, white, a small filled arrow after it */}
             <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text hover:text-text">
               Projects
@@ -824,6 +827,7 @@ export function App() {
               <div className="my-1 h-px w-6 bg-line" />
               <RailButton title={`Tasks${todoTotal ? ` (${todoTotal})` : ''}`} active={page === 'todo'} onClick={() => showTodo()}><ListTodo size={16} /></RailButton>
               <RailButton title={`Reviews${prTotal ? ` (${prTotal})` : ''}`} active={page === 'reviews'} onClick={() => setPage('reviews')}><GitPullRequest size={16} /></RailButton>
+              <RailButton title="Phone" active={page === 'phone'} onClick={() => setPage('phone')}><Smartphone size={16} /></RailButton>
             </div>
             <div className="my-3 h-px w-8 bg-line" />
             {/* never sideways : the ring turning around a working project's logo would show a scrollbar at each turn */}
@@ -926,6 +930,8 @@ export function App() {
             lead={navOut ? <div className={`nodrag mr-2 flex items-center gap-1 ${lights}`}><Nav side={side && !rail} onSide={() => setSide((v) => !v)} back={canBack} fwd={canFwd} go={go} /></div> : undefined} />}
           {page === 'reviews' && <ReviewsPage projects={projects} reviews={reviewsBy} loading={reviewsLoading} onRefresh={() => void window.mira.reviews.recheck().then(() => loadReviews(projects))}
             onReview={reviewPull} onRun={(command, title) => addTerm({ title, run: command })} agent={st?.defaultAgent ?? 'claude'} agentName={AGENT_NAME[st?.defaultAgent ?? 'claude'] ?? 'the agent'}
+            lead={navOut ? <div className={`nodrag mr-2 flex items-center gap-1 ${lights}`}><Nav side={side && !rail} onSide={() => setSide((v) => !v)} back={canBack} fwd={canFwd} go={go} /></div> : undefined} />}
+          {page === 'phone' && <PhonePage onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }}
             lead={navOut ? <div className={`nodrag mr-2 flex items-center gap-1 ${lights}`}><Nav side={side && !rail} onSide={() => setSide((v) => !v)} back={canBack} fwd={canFwd} go={go} /></div> : undefined} />}
 
           {/* lines between panes : drag to resize */}
@@ -1044,6 +1050,7 @@ export function App() {
           actions={[
             { id: 'x-todo', group: 'Actions', label: 'Tasks', icon: <ListTodo size={ICON} />, run: () => showTodo() },
             { id: 'x-reviews', group: 'Actions', label: 'Reviews', icon: <GitPullRequest size={ICON} />, run: () => setPage('reviews') },
+            { id: 'x-phone', group: 'Actions', label: 'Phone', icon: <Smartphone size={ICON} />, run: () => setPage('phone') },
             { id: 'x-window', group: 'Actions', label: 'New window', hint: kbd('⌘⇧N'), icon: actionIcons.terminal, run: () => void window.mira.newWindow() },
             { id: 'x-term', group: 'Actions', label: 'New terminal', hint: kbd('⌘T'), icon: actionIcons.terminal, run: () => addTerm() },
             { id: 'x-note', group: 'Actions', label: 'New markdown note', icon: <FileText size={ICON} />, run: () => void addNote() },
