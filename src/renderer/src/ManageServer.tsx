@@ -32,6 +32,25 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   useEffect(() => { load(); void window.mira.servers.localSizes().then(setLocal) }, [server.id])
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc) }, [onClose])
 
+  /* a server Mira only reaches over SSH : mira-serve is set up in a terminal tab, and Mira looks every few seconds
+     whether it ended, so nothing is left to click */
+  const [setup, setSetup] = useState<'' | 'running' | 'late'>('')
+  const [setupError, setSetupError] = useState('')
+  const setUp = async () => {
+    setSetupError('')
+    const r = await window.mira.servers.install(server.id)
+    if (r.error || !r.command) { setSetupError(r.error ?? 'Could not prepare the setup'); return }
+    onRun(r.command, `Setting up ${server.name}`); setSetup('running')
+  }
+  useEffect(() => {
+    if (setup !== 'running') return
+    const since = Date.now()
+    const t = setInterval(() => void window.mira.servers.connect(server.id).then((r) => {
+      if (r.server) { setSetup(''); load() } else if (Date.now() - since > 15 * 60000) setSetup('late')
+    }), 4000)
+    return () => clearInterval(t)
+  }, [setup, server.id])
+
   const m = d?.machine
   const onServer = new Map((d?.projects ?? []).map((p) => [p.name, p]))
   const perAgent = m && m.sessions ? Math.max(150 * 2 ** 20, m.agentsMem / m.sessions) : AGENT_MEM
@@ -64,6 +83,18 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
         <div className="min-h-0 overflow-y-auto p-4 text-body">
           {!d && <div className="py-6 text-center text-text-3">Measuring the server…</div>}
           {d?.error && <div className="text-bad">{d.error}</div>}
+          {d?.plain && (
+            <>
+              <p className="text-text-2">Mira opens terminals and agents on this server over SSH. Nothing is installed on it.</p>
+              <div className="mt-4 text-meta font-medium text-text">Follow it from your phone</div>
+              <p className="mt-1 text-meta text-text-3">Mira installs mira-serve in the server&#39;s home folder (and Node.js if it is missing) and keeps it running after a reboot. You can then drive its agents from your phone, see how full it is, and send it your projects.</p>
+              {setup === 'running'
+                ? <p className="mt-3 text-text-2">Setting it up in a terminal tab. Answer there if it asks; this window follows by itself when it ends.</p>
+                : <div className="mt-3"><SecondaryButton onClick={() => void setUp()}>{setup === 'late' ? 'Set it up again' : 'Set it up'}</SecondaryButton></div>}
+              {setup === 'late' && <div className="mt-2 text-meta text-bad">The setup did not end. Look at its terminal tab for what went wrong.</div>}
+              {setupError && <div className="mt-2 text-meta text-bad">{setupError}</div>}
+            </>
+          )}
           {m && (
             <>
               <div className="rounded-md border border-line p-3">
@@ -76,6 +107,8 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
             </>
           )}
 
+          {!d?.plain && (
+            <>
           <div className="mt-5 flex items-center"><span className="text-meta font-medium text-text">Projects on this server</span>{toSend > 0 && m && <span className="ml-auto text-meta text-text-3">The others would take about {size(toSend)}</span>}</div>
           <div className="mt-2 overflow-hidden rounded-md border border-line">
             {gitProjects.map((p) => {
@@ -98,12 +131,14 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
           <div className="mt-5 text-meta font-medium text-text">Your phone</div>
           <div className="mt-1 text-meta text-text-3">Drive this server&#39;s agents from your phone, even when this computer is closed.</div>
           <div className="mt-2">{qr ? (qr.length ? <QrCodes urls={qr} server /> : <span className="text-meta text-text-3">The server has no address a phone can reach. Install Tailscale on it.</span>) : <SecondaryButton onClick={() => void window.mira.servers.qr(server.id).then(setQr)}>Show the QR code</SecondaryButton>}</div>
+            </>
+          )}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line p-3">
           {forget
             ? <><span className="mr-auto text-meta text-text-2">Forget this server here? It keeps running.</span><SecondaryButton onClick={() => setForget(false)}>Cancel</SecondaryButton><button onClick={() => void window.mira.servers.remove(server.id).then(onClose)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">Forget</button></>
             : <><button onClick={() => setForget(true)} className="mr-auto h-7 rounded-sm px-2 text-body text-text-3 hover:text-bad">Remove</button><SecondaryButton onClick={() => void terminal()}>Open a terminal</SecondaryButton></>}
-          <SecondaryButton onClick={load}>Measure again</SecondaryButton>
+          {!d?.plain && <SecondaryButton onClick={load}>Measure again</SecondaryButton>}
           <PrimaryButton onClick={onClose}>Done</PrimaryButton>
         </div>
       </div>

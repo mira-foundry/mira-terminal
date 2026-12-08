@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Cloud, FolderGit2, Plus, Settings2, SquareTerminal, X } from 'lucide-react'
 import { useServers, stateLabel, type Srv } from './WhereAgentsRun'
 
-export type ServerTab = { key: number; title: string; remote: { server: string; path?: string; agent?: string } }
+export type ServerTab = { key: number; title: string; remote: { server: string; path?: string; agent?: string; job?: boolean } }
 
 const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
 const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
@@ -39,8 +39,8 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
     window.addEventListener('mousedown', out); window.addEventListener('keydown', esc)
     return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc) }
   }, [menu])
-  // a server added or forgotten elsewhere (Add a server, Manage) shows here at once
-  useEffect(() => { const f = () => reload(); window.addEventListener('mira-servers-changed', f); return () => window.removeEventListener('mira-servers-changed', f) }, [])
+  // a server added or forgotten elsewhere (Add a server, Manage) shows here at once ; the one just added, open
+  useEffect(() => { const f = (e: Event) => { reload(); const id = (e as CustomEvent<string>).detail; if (typeof id === 'string') setOpen((o) => new Set(o).add(id)) }; window.addEventListener('mira-servers-changed', f); return () => window.removeEventListener('mira-servers-changed', f) }, [])
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const showMenu = (e: React.MouseEvent, s: Srv, path?: string) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, path, top: r.bottom + 4, left: r.left }) }
   const plus = 'hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text'
@@ -112,9 +112,7 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
             <>
               <div className="my-1 h-px bg-line" />
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
-              {menu.s.plain
-                ? <button onClick={() => { void window.mira.servers.remove(menu.s.id).then(reload); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-bad">Remove from Mira</button>
-                : <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>}
+              <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
             </>
           )}
         </div>
