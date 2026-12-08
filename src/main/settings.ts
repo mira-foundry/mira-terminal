@@ -13,6 +13,8 @@ export const DEFAULTS = {
   confirmPaste: true,
   lockYolo: false,
   hideEmail: false,
+  // the account in use at its limit (Claude Code, Codex) : the next signed-in account below it takes over
+  switchAtLimit: true,
   gpu: true,
   protectSecrets: true,
   // keep the computer awake
@@ -162,6 +164,7 @@ function clean(raw: Record<string, unknown>): Settings {
     confirmPaste: pick(raw.confirmPaste, d.confirmPaste, bool),
     lockYolo: pick(raw.lockYolo, d.lockYolo, bool),
     hideEmail: pick(raw.hideEmail, d.hideEmail, bool),
+    switchAtLimit: pick(raw.switchAtLimit, d.switchAtLimit, bool),
     gpu: pick(raw.gpu, d.gpu, bool),
     protectSecrets: pick(raw.protectSecrets, d.protectSecrets, bool),
     keepAwake: pick(raw.keepAwake, d.keepAwake, oneOf('off', 'agents', 'always')),

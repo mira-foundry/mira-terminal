@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
-import { accountEnv, activeDir, claudeKeychainService } from './accounts'
+import { accountEnv, activeDir, claudeKeychainService, listAccounts, useAccount, type Account } from './accounts'
 import { hookCmd } from './agentevents'
 import { boardHookCmd, boardToolHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
 import { copyAt, copyRules, copyHookCmd, copyToolHookCmd } from './copies'
@@ -51,7 +51,8 @@ async function installed(): Promise<Record<string, string>> {
 }
 
 export type Window = { used: number; resetsAt: number | null }
-export type Usage = { id: string; session: Window | null; weekly: Window | null }
+// account : the e-mail of the account in use ; switched : the last time Mira moved to another account at the limit
+export type Usage = { id: string; session: Window | null; weekly: Window | null; account?: string; switched?: { from: string; to: string; at: number } }
 
 const ts = (v: unknown): number | null => {
   if (v == null || v === '') return null
@@ -77,43 +78,85 @@ const kept = (id: string): Usage | null => last[id] ?? null
 const signedOut = (id: string): null => { delete last[id]; return null }
 const keep = (u: Usage): Usage => (last[u.id] = u)
 
-async function claudeUsage(): Promise<Usage | null> {
-  const token = await claudeToken()
-  if (!token) return signedOut('claude')
+// one account's limits : null when it is signed out, undefined when the request failed
+type Limits = { session: Window | null; weekly: Window | null }
+async function claudeLimits(dir: string | null): Promise<Limits | null | undefined> {
+  const token = await claudeToken(dir)
+  if (!token) return null
   const r = await fetch('https://api.anthropic.com/api/oauth/usage', {
     headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code/2.1.0' },
     signal: AbortSignal.timeout(10_000)
   }).catch(() => null)
-  if (!r?.ok) return kept('claude')
+  if (!r?.ok) return undefined
   const d = await r.json().catch(() => null)
-  if (!d) return kept('claude')
+  if (!d) return undefined
   const w = (x: { utilization?: number; used_percentage?: number; resets_at?: unknown } | undefined) => x ? win(x.utilization ?? x.used_percentage, x.resets_at) : null
-  return keep({ id: 'claude', session: w(d.five_hour), weekly: w(d.seven_day) })
+  return { session: w(d.five_hour), weekly: w(d.seven_day) }
 }
 
-async function codexUsage(): Promise<Usage | null> {
-  const auth = await readFile(join(activeDir('codex') || join(homedir(), '.codex'), 'auth.json'), 'utf8').then(JSON.parse).catch(() => null)
+async function codexLimits(dir: string | null): Promise<Limits | null | undefined> {
+  const auth = await readFile(join(dir || join(homedir(), '.codex'), 'auth.json'), 'utf8').then(JSON.parse).catch(() => null)
   const token = auth?.tokens?.access_token
-  if (!token) return signedOut('codex')
+  if (!token) return null
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, 'User-Agent': 'codex-cli', 'OpenAI-Beta': 'codex-1', originator: 'Codex Desktop' }
   if (auth.tokens.account_id) headers['ChatGPT-Account-Id'] = auth.tokens.account_id
   const r = await fetch('https://chatgpt.com/backend-api/wham/usage', { headers, signal: AbortSignal.timeout(10_000) }).catch(() => null)
-  if (!r?.ok) return kept('codex')
+  if (!r?.ok) return undefined
   const d = await r.json().catch(() => null)
-  if (!d) return kept('codex')
+  if (!d) return undefined
   // the shorter window is the session, the longer one the week
   const ws = [d.rate_limit?.primary_window, d.rate_limit?.secondary_window].filter(Boolean)
     .sort((a: { limit_window_seconds?: number }, b: { limit_window_seconds?: number }) => (a.limit_window_seconds ?? 0) - (b.limit_window_seconds ?? 0))
   const w = (x?: { used_percent?: number; reset_at?: unknown }) => x ? win(x.used_percent, x.reset_at) : null
-  return keep({ id: 'codex', session: w(ws[0]), weekly: w(ws[1]) })
+  return { session: w(ws[0]), weekly: w(ws[1]) }
+}
+
+const LIMITS = { claude: claudeLimits, codex: codexLimits }
+type Metered = keyof typeof LIMITS
+const full = (l: Limits) => [l.session, l.weekly].some((w) => !!w && w.used >= 100)
+const switched: Partial<Record<Metered, Usage['switched']>> = {}
+
+/* the account in use : its limits. At its limit, the first other signed-in account below its own takes over (new sessions start
+   on it ; the ones running keep theirs) */
+// who is signed in is asked of each agent (a shell per account) : read again every 10 minutes, or when a limit is reached
+const known: Partial<Record<Metered, { at: number; dir: string | null; list: Account[] }>> = {}
+async function accountsOf(id: Metered, fresh = false): Promise<Account[]> {
+  const k = known[id], dir = activeDir(id)
+  if (!fresh && k && k.dir === dir && Date.now() - k.at < 600_000) return k.list
+  const list = await listAccounts(id)
+  known[id] = { at: Date.now(), dir: activeDir(id), list }
+  return list
+}
+
+async function agentUsage(id: Metered): Promise<Usage | null> {
+  let l = await LIMITS[id](activeDir(id))
+  if (l === null) return signedOut(id)
+  let accounts = await accountsOf(id, !!l && full(l))
+  let cur = accounts.find((a) => a.active)
+  if (l && full(l) && getSettings().switchAtLimit) {
+    // the accounts below the one in use come first, then the ones above it
+    const at = Math.max(0, accounts.indexOf(cur!))
+    for (const a of [...accounts.slice(at + 1), ...accounts.slice(0, at)]) {
+      if (a === cur || !a.signedIn || a.same || (cur?.key && a.key === cur.key)) continue
+      const next = await LIMITS[id](a.dir)
+      if (!next || full(next) || !useAccount(id, a.id)) continue
+      switched[id] = { from: cur?.email ?? '', to: a.email, at: Date.now() }
+      accounts = await accountsOf(id, true); cur = accounts.find((x) => x.active); l = next
+      break
+    }
+  }
+  if (!l) return kept(id)
+  return keep({ id, ...l, account: cur?.email ?? '', switched: switched[id] })
 }
 
 // limits change slowly : asked at most once a minute
-let cache: { at: number; p: Promise<Usage[]> } | null = null
+// (another account put in use, by hand or at the limit, is read at once)
+let cache: { at: number; on: string; p: Promise<Usage[]> } | null = null
 function usage(force = false): Promise<Usage[]> {
-  if (!force && cache && Date.now() - cache.at < 60_000) return cache.p
-  const p = Promise.all([claudeUsage().catch(() => null), codexUsage().catch(() => null)]).then((l) => l.filter((u): u is Usage => !!u))
-  cache = { at: Date.now(), p }
+  const on = `${activeDir('claude')}|${activeDir('codex')}`
+  if (!force && cache && cache.on === on && Date.now() - cache.at < 60_000) return cache.p
+  const p = Promise.all([agentUsage('claude').catch(() => null), agentUsage('codex').catch(() => null)]).then((l) => l.filter((u): u is Usage => !!u))
+  cache = { at: Date.now(), on, p }
   return p
 }
 

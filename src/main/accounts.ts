@@ -14,9 +14,13 @@ export type AgentId = (typeof ACCOUNT_AGENTS)[number]
 const isAgent = (a: unknown): a is AgentId => (ACCOUNT_AGENTS as readonly unknown[]).includes(a)
 // folders ; 'system' is the usual one. pending : the account just added, used as soon as its sign-in is done
 type Stored = Record<AgentId, string[]> & { active: Record<AgentId, string>; pending?: Partial<Record<AgentId, string>> }
-export type Account = { id: string; agent: AgentId; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean }
+// key : who is signed in (e-mail and organisation) ; same : the account listed before it that is the very same sign-in
+export type Account = { id: string; agent: AgentId; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean; key: string; same: string }
 
 const H = homedir()
+// Mira started from one of its own agent tabs (pnpm dev, open -a from a terminal) inherits that tab's account folder : the system
+// account would then read as that account, and every new tab would start on it. Mira chooses the account itself
+for (const k of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'GEMINI_FORCE_FILE_STORAGE', 'CURSOR_CONFIG_DIR', 'COPILOT_HOME', 'GROK_HOME']) delete process.env[k]
 const root = () => join(app.getPath('userData'), 'accounts')
 const file = () => join(root(), 'accounts.json')
 function load(): Stored {
@@ -38,24 +42,25 @@ const run = (cmd: string, env: Record<string, string> = {}) =>
 export const claudeKeychainService = (dir: string | null) =>
   dir ? `Claude Code-credentials-${createHash('sha256').update(dir.normalize('NFC')).digest('hex').slice(0, 8)}` : 'Claude Code-credentials'
 
-async function claudeInfo(dir: string | null): Promise<{ signedIn: boolean; email: string; plan: string }> {
+async function claudeInfo(dir: string | null): Promise<Info> {
   const out = await run('claude auth status --json 2>/dev/null', dir ? { CLAUDE_CONFIG_DIR: dir } : {})
   const j = (() => { try { return JSON.parse(out.slice(out.indexOf('{'))) } catch { return {} } })()
   let plan = ''
   try { plan = JSON.parse(readFileSync(dir ? join(dir, '.claude.json') : join(H, '.claude.json'), 'utf8')).oauthAccount?.planDisplayName ?? '' } catch { /* none */ }
-  return { signedIn: !!j.loggedIn, email: j.email ?? '', plan }
+  return { signedIn: !!j.loggedIn, email: j.email ?? '', plan, key: j.loggedIn ? `${j.email ?? ''}|${j.orgId ?? ''}` : '' }
 }
-function codexInfo(dir: string | null): { signedIn: boolean; email: string; plan: string } {
+function codexInfo(dir: string | null): Info {
   try {
     const a = JSON.parse(readFileSync(join(dir ?? join(H, '.codex'), 'auth.json'), 'utf8'))
     const t = String(a.tokens?.id_token ?? '').split('.')[1]
     const c = t ? JSON.parse(Buffer.from(t, 'base64url').toString('utf8')) : {}
     const plan = c['https://api.openai.com/auth']?.chatgpt_plan_type ?? ''
-    return { signedIn: !!a.tokens?.access_token, email: c.email ?? '', plan: plan ? plan[0].toUpperCase() + plan.slice(1) : '' }
+    const acct = c['https://api.openai.com/auth']?.chatgpt_account_id ?? a.tokens?.account_id ?? ''
+    return { signedIn: !!a.tokens?.access_token, email: c.email ?? '', plan: plan ? plan[0].toUpperCase() + plan.slice(1) : '', key: a.tokens?.access_token ? `${c.email ?? ''}|${acct}` : '' }
   } catch { return { signedIn: false, email: '', plan: '' } }
 }
 
-type Info = { signedIn: boolean; email: string; plan: string }
+type Info = { signedIn: boolean; email: string; plan: string; key?: string }
 const none: Info = { signedIn: false, email: '', plan: '' }
 const json = (f: string) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return null } }
 // Gemini : its folder is <home>/.gemini ; the Google account signed in is in google_accounts.json
@@ -117,15 +122,28 @@ export async function listAccounts(agent: AgentId): Promise<Account[]> {
   const list = await Promise.all(dirs.map(async (dir) => {
     const info = await SPEC[agent].info(dir)
     const id = dir ? idOf(dir) : 'system'
-    return { id, agent, dir, system: !dir, ...info, active: s.active[agent] === id, login: command(agent, 'login', dir), single: !!SPEC[agent].single }
+    // without a key of its own, an account is told apart by its e-mail
+    const key = info.signedIn ? info.key || info.email : ''
+    return { id, agent, dir, system: !dir, ...info, key, same: '', active: s.active[agent] === id, login: command(agent, 'login', dir), single: !!SPEC[agent].single }
   }))
-  // an account just added becomes the one in use once its sign-in is done : adding an account means using it
+  // the same sign-in twice (the browser was still signed in to the first account) : the later one is marked, never used in its place
+  for (const a of list) a.same = (a.key && list.find((b) => b !== a && b.key === a.key && list.indexOf(b) < list.indexOf(a))?.id) || ''
+  // an account just added becomes the one in use once its sign-in is done : adding an account means using it, unless it is a repeat
   const p = s.pending?.[agent]
-  if (p && list.some((a) => a.id === p && a.signedIn)) {
-    s.active[agent] = p; delete s.pending![agent]; save(s)
-    for (const a of list) a.active = a.id === p
+  const added = p ? list.find((a) => a.id === p && a.signedIn) : undefined
+  if (added) {
+    delete s.pending![agent]
+    if (!added.same) { s.active[agent] = added.id; for (const a of list) a.active = a.id === added.id }
+    save(s)
   }
   return list
+}
+
+/* puts an account in use ; false if it is not one of this agent's */
+export function useAccount(agent: AgentId, id: string): boolean {
+  const s = load()
+  if (id !== 'system' && !s[agent]?.some((d) => idOf(d) === id)) return false
+  s.active[agent] = id; save(s); return true
 }
 
 /* the folder of the account in use, or null for the system one */
@@ -176,12 +194,7 @@ export function registerAccounts(): void {
     const s = load(); s.pending = { ...s.pending, [agent]: idOf(dir) }; save(s)
     return { id: idOf(dir), command: command(agent, 'login', dir) }
   })
-  ipcMain.handle('accounts:use', (_e, agent: AgentId, id: string) => {
-    if (!isAgent(agent)) return false
-    const s = load()
-    if (id !== 'system' && !s[agent]?.some((d) => idOf(d) === id)) return false
-    s.active[agent] = id; save(s); return true
-  })
+  ipcMain.handle('accounts:use', (_e, agent: AgentId, id: string) => isAgent(agent) && useAccount(agent, id))
   // sign out ; an extra account's folder is removed with it, the system account stays (only signed out)
   ipcMain.handle('accounts:remove', async (_e, agent: AgentId, id: string) => {
     const s = load()

@@ -3,12 +3,12 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 export type AgentInfo = { id: string; label: string; cmd: string; installed: boolean; path: string | null }
 export type UsageWindow = { used: number; resetsAt: number | null }
-export type AgentUsage = { id: string; session: UsageWindow | null; weekly: UsageWindow | null }
+export type AgentUsage = { id: string; session: UsageWindow | null; weekly: UsageWindow | null; account?: string; switched?: { from: string; to: string; at: number } }
 export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean; folder?: string }
 export type ProjectFolder = { id: string; name: string; open: boolean }
 
 export type AgentConf = { show: boolean; mode: 'inherit' | 'default' | 'edits' | 'plan' | 'auto' | 'yolo'; args: string; model: string }
-export type Account = { id: string; agent: string; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean }
+export type Account = { id: string; agent: string; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean; login: string; single: boolean; key: string; same: string }
 export type Analysis = { state: 'idle' | 'running' | 'done' | 'error' | 'stopped'; placeholder: boolean; agent: string; step: string; phase: number; startedAt: number; error: string }
 export type TaskStatus = 'backlog' | 'todo' | 'progress' | 'review' | 'done' | 'canceled'
 export type Task = { id: string; title: string; description: string; status: TaskStatus; priority: 0 | 1 | 2 | 3 | 4; labels: string[]; part: string; parent: string; branch: string; order: number; createdAt: number; updatedAt: number; agent: string }
@@ -17,7 +17,7 @@ export type Pull = { number: number; title: string; author: string; branch: stri
 export type Reviews = { state: 'ok' | 'nogh' | 'signedout' | 'nogithub' | 'error'; pulls: Pull[] }
 export type CopyInfo = { cwd: string; branch: string; base: string; root: string }
 export type Settings = {
-  usageMeters: boolean; confirmPaste: boolean; lockYolo: boolean; hideEmail: boolean; gpu: boolean; protectSecrets: boolean; keepAwake: 'off' | 'agents' | 'always'
+  usageMeters: boolean; confirmPaste: boolean; lockYolo: boolean; hideEmail: boolean; switchAtLimit: boolean; gpu: boolean; protectSecrets: boolean; keepAwake: 'off' | 'agents' | 'always'
   defaultAgent: string; agentMode: 'default' | 'edits' | 'plan' | 'auto' | 'yolo'; blockWritesOutside: boolean; blockReadsOutside: boolean; askBeforeDelete: boolean
   proxyUrl: string; noProxy: string; http1: boolean
   voiceModel: string; voiceLanguage: string; voiceMode: 'toggle' | 'hold'; voiceKey: string; phoneAccess: boolean; phonePort: number; phoneToken: string; voiceFillers: boolean; voiceVocabulary: string; voiceMic: string

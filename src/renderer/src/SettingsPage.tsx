@@ -788,7 +788,7 @@ function ColorField({ value, set }: { value: string; set: (v: string) => void })
 
 /* an agent's accounts, inside its card : who is signed in, which one is used, add or sign out (the sign-in runs in a terminal) */
 function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; onRun: (command: string, title: string) => void }) {
-  const hideEmail = !!useSettings()?.hideEmail
+  const st = useSettings(), hideEmail = !!st?.hideEmail
   const [list, setList] = useState<Account[]>([])
   const [asking, setAsking] = useState<string | null>(null)
   const load = () => void window.mira.accounts.list(agent).then(setList)
@@ -803,12 +803,23 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
         </div>
         {!list[0]?.single && <SecondaryButton onClick={async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${label} sign in`) }}>Add account</SecondaryButton>}
       </div>
-      {/* an extra account shows once it is signed in ; Add account finishes an unfinished one */}
-      {list.filter((a) => a.system || a.signedIn).map((a) => (
+      {/* only the agents whose limits Mira reads can move on at the limit */}
+      {(agent === 'claude' || agent === 'codex') && list.filter((a) => a.signedIn && !a.same).length > 1 && st && (
+        <div className="flex min-h-12 items-center gap-3 border-t border-line py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-body text-text">Switch at the limit</div>
+            <div className="mt-0.5 text-meta text-text-3">When the account in use reaches 100%, new sessions start on the next account that still has room. Sessions already open keep theirs.</div>
+          </div>
+          <Toggle on={st.switchAtLimit} set={(v) => void window.mira.settings.set({ switchAtLimit: v })} />
+        </div>
+      )}
+      {/* an extra account whose sign-in is not finished stays listed, to finish it ; the same sign-in twice is said, to redo it */}
+      {list.map((a) => (
         <div key={a.id} className="flex min-h-12 items-center gap-3 border-t border-line py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-body text-text">{(a.email && (hideEmail ? maskEmail(a.email) : a.email)) || (a.signedIn ? 'Signed in' : 'Not signed in yet')}</div>
+            <div className="truncate text-body text-text">{(a.email && (hideEmail ? maskEmail(a.email) : a.email)) || (a.signedIn ? 'Signed in' : 'Sign-in not finished')}</div>
             <div className="text-meta text-text-3">{[a.system ? 'This Mac' : 'Extra account', a.plan].filter(Boolean).join(', ')}</div>
+            {a.same && <div className="mt-0.5 text-meta text-warn">Same account as the one above: your browser was still signed in to it. Remove this one, sign out of {label === 'Codex' ? 'ChatGPT' : 'Claude'} in your browser (or use a private window), then Add account again.</div>}
           </div>
           {asking === a.id ? (
             <span className="flex items-center gap-2">
@@ -820,7 +831,7 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
             <span className="flex items-center gap-2">
               {a.active
                 ? <span className="flex h-7 items-center gap-1.5 rounded-sm border border-line-strong px-2.5 text-body text-text"><i className="h-1.5 w-1.5 rounded-full bg-ok" />In use</span>
-                : a.signedIn && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(load)}>Use</SecondaryButton>}
+                : a.signedIn && !a.same && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(() => { load(); window.dispatchEvent(new Event('mira:account')) })}>Use</SecondaryButton>}
               {!a.signedIn && <SecondaryButton onClick={() => signIn(a)}>Sign in</SecondaryButton>}
               {!a.single && (a.signedIn || !a.system) && <button onClick={() => setAsking(a.id)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">{a.system ? 'Sign out' : 'Remove'}</button>}
             </span>

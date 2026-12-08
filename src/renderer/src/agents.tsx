@@ -119,6 +119,7 @@ const left = (t: number | null) => {
 }
 const tone = (p: number) => (p >= 95 ? 'text-bad' : p >= 80 ? 'text-warn' : 'text-text-2')
 const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
+const maskEmail = (e: string) => { const [u, d] = e.split('@'); return d ? `${u.slice(0, Math.min(4, Math.max(1, u.length - 2)))}•••@${d}` : e }
 
 /* status bar meters : for each signed-in agent, how much of the limit is used and how long until it resets, kept live */
 export function UsageMeters() {
@@ -131,7 +132,9 @@ export function UsageMeters() {
     load()
     const poll = setInterval(() => load(true), 60_000)       // usage asked again every minute
     const clock = setInterval(() => tick((x) => x + 1), 60_000) // the tooltips' countdowns move on their own
-    return () => { clearInterval(poll); clearInterval(clock) }
+    const moved = () => load(true)                               // another account put in use (Settings) : its usage at once
+    window.addEventListener('mira:account', moved)
+    return () => { clearInterval(poll); clearInterval(clock); window.removeEventListener('mira:account', moved) }
   }, [])
   if (st && !st.usageMeters) return null
   return (
@@ -144,9 +147,15 @@ export function UsageMeters() {
         const left_ = st?.usageAs === 'left'
         const tip = [u.session && `Session ${Math.round(u.session.used)}% used, resets in ${left(u.session.resetsAt)}`,
           u.weekly && `Week ${Math.round(u.weekly.used)}% used, resets in ${left(u.weekly.resetsAt)}`].filter(Boolean).join('\n')
+        // just moved to the next account at the limit : said next to the meter for 10 minutes
+        const sw = u.switched && Date.now() - u.switched.at < 600_000 ? u.switched : null
+        const who = (e?: string) => (e ? (st?.hideEmail ? maskEmail(e) : e) : 'another account')
+        const head = [NAMES[u.id] ?? u.id, u.account && `on ${who(u.account)}`].filter(Boolean).join(' ')
+        const moved = sw ? `\n${who(sw.from)} reached its limit: new sessions start on ${who(sw.to)}. Sessions already open keep their account until you restart them.` : ''
         return (
-          <span key={u.id} title={`${NAMES[u.id] ?? u.id}\n${tip}`} className="flex items-center gap-1.5">
+          <span key={u.id} title={`${head}\n${tip}${moved}`} className="flex items-center gap-1.5">
             <AgentIcon id={u.id} size={12} />
+            {sw && <span className="text-warn">Switched to {who(sw.to)}</span>}
             {/* a small bar and the percentage ; when it resets is in the tooltip */}
             <span className="h-1 w-14 overflow-hidden rounded-full bg-surface-3">
               <span className="block h-full rounded-full bg-text-2" style={{ width: `${Math.max(4, Math.min(100, left_ ? 100 - w.used : w.used))}%` }} />
