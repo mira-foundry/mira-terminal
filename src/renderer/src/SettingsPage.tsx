@@ -162,6 +162,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
   const [q, setQ] = useState('')
   const [section, setSection] = useState(initial)
   const [flash, setFlash] = useState<string | null>(null)
+  const [updateSays, setUpdateSays] = useState('')   // what Check for updates found
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const body = useRef<HTMLDivElement>(null)
@@ -271,7 +272,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
               </Card>
               <Card title="Mira" id="version" flash={flash}>
                 <Line label="Version" hint={`Mira Terminal ${version ?? ''}`}><span className="text-body text-text-2 tnum">{version ?? ''}</span></Line>
-                <Line label="Updates" hint="Automatic updates arrive with the signed, published app."><SecondaryButton disabled>Check for updates</SecondaryButton></Line>
+                <Line label="Updates" hint={updateSays || 'Mira looks for a new version every hour and offers it when it is ready.'}><SecondaryButton disabled={updateSays === 'Looking…'} onClick={() => { setUpdateSays('Looking…'); void window.mira.update.check().then((r) => setUpdateSays(r === 'latest' ? `Mira is up to date (${version ?? ''}).` : r === 'downloading' ? 'A new version is downloading : Mira offers it when it is ready.' : r === 'ready' ? 'A new version is ready.' : r)) }}>Check for updates</SecondaryButton></Line>
                 <Line label="Report a problem" hint="Opens an issue on GitHub. Nothing is sent without you."><SecondaryButton onClick={() => window.open('https://github.com/mira-foundry/mira-terminal/issues/new')}>Report</SecondaryButton></Line>
                 <Line label="Licences" hint="Third party notices ship with the app."><span className="text-body text-text-3">THIRD_PARTY_NOTICES</span></Line>
               </Card>

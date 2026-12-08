@@ -190,6 +190,7 @@ const mira = {
   update: {
     state: () => ipcRenderer.invoke('update:state') as Promise<{ version: string } | null>,
     restart: () => ipcRenderer.invoke('update:restart') as Promise<string>,
+    check: () => ipcRenderer.invoke('update:check') as Promise<string>,
     onState: (fn: (s: { version: string } | null) => void) => {
       const h = (_: unknown, s: { version: string } | null) => fn(s)
       ipcRenderer.on('update:state', h)

@@ -61,18 +61,21 @@ async function stageMac(info: UpdateInfo): Promise<void> {
   staged = join(dir, app_)
 }
 
-async function check(): Promise<void> {
-  if (busy || ready) return
+/* looks for a newer release ; says where it stands : ready (offered), downloading (Windows, Linux), latest, or what went wrong */
+async function check(): Promise<string> {
+  if (ready) { tell(); return 'ready' }
+  if (busy) return 'downloading'
   busy = true
   try {
     const r = await autoUpdater.checkForUpdates()
     const info = r?.updateInfo
-    if (!info || !newer(info.version, app.getVersion())) return
+    if (!info || !newer(info.version, app.getVersion())) return 'latest'
     // Windows and Linux : electron-updater downloads it ; "update-downloaded" says when it is ready
-    if (!mac) return
+    if (!mac) return 'downloading'
     await stageMac(info)
-    if (staged) { ready = { version: info.version }; tell() }
-  } catch (e) { warn(e) } finally { busy = false }
+    if (staged) { ready = { version: info.version }; tell(); return 'ready' }
+    return cannotReplace() || 'The update could not be prepared'
+  } catch (e) { warn(e); return 'Mira could not reach GitHub to look for a new version' } finally { busy = false }
 }
 
 /* quit and come back on the new version. Returns what went wrong, or '' */
@@ -103,6 +106,8 @@ async function restart(): Promise<string> {
 export function registerUpdates(): void {
   ipcMain.handle('update:state', () => ready)
   ipcMain.handle('update:restart', () => restart())
+  // Settings, Check for updates : look now (only an installed app updates itself)
+  ipcMain.handle('update:check', () => (app.isPackaged ? check() : 'This copy of Mira was not installed from a release : it does not update itself'))
   if (!app.isPackaged) return
   // what a restart left behind (an update unpacked, then not used)
   if (mac) try { rmSync(join(dirname(bundle()), '.mira-update'), { recursive: true, force: true }) } catch { /* read-only folder */ }
