@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { ensureStructureMap } from './structure'
 import { startAnalysis } from './analyse'
+import { noLinks } from './safepath'
 
 // trusted: the user agreed to let this project run its own code through Mira (map checks, automatic diagram), for this path, until they turn it off
 // folder : the sidebar folder it is filed in, if any
@@ -76,7 +77,8 @@ function projectIcon(root: string): string {
   const inside = (f: string) => { const r = resolve(f); return r.startsWith(top + sep) ? r : null }
   const read = (f: string | null) => {
     try {
-      if (!f || !MIME[extname(f).toLowerCase()] || !existsSync(f) || statSync(f).size > 300_000) return ''
+      // never through a link : a repository could point its icon at a file elsewhere on this computer
+      if (!f || !MIME[extname(f).toLowerCase()] || !existsSync(f) || !noLinks(top, f) || statSync(f).size > 300_000) return ''
       return `data:${MIME[extname(f).toLowerCase()]};base64,${readFileSync(f).toString('base64')}`
     } catch { return '' }
   }
@@ -148,7 +150,8 @@ export function registerProjects(): void {
     if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(clean)) return { error: 'Invalid git URL' }
     const r = await dialog.showOpenDialog(win, { title: 'Choose where to clone', properties: ['openDirectory', 'createDirectory'] })
     if (r.canceled || !r.filePaths[0]) return null
-    const name = basename(clean).replace(/\.git$/, '') || 'repo'
+    // the folder's name from the URL, plain letters only : it is later passed to editors and shells
+    const name = basename(clean).replace(/\.git$/, '').replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[.-]+/, '') || 'repo'
     const dest = join(r.filePaths[0], name)
     if (existsSync(dest)) return { error: `A folder named ${name} already exists here` }
     const res = await run('git', ['clone', '--progress', clean, dest], r.filePaths[0], (l) => e.sender.send('projects:cloneProgress', l))

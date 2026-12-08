@@ -1,6 +1,6 @@
 /* Settings : one file in the app folder, every value checked against its type before it is saved */
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const AGENT_IDS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'grok', 'antigravity'] as const
@@ -295,7 +295,9 @@ function save(s: Settings): void {
   cache = s
   for (const f of onSaved) try { f(s) } catch { /* one module failing does not stop the save */ }
   mkdirSync(app.getPath('userData'), { recursive: true })
-  writeFileSync(file(), JSON.stringify(s, null, 1))
+  // it holds the phone's pairing code : readable by this user only
+  writeFileSync(file(), JSON.stringify(s, null, 1), { mode: 0o600 })
+  try { chmodSync(file(), 0o600) } catch { /* Windows */ }
   for (const w of BrowserWindow.getAllWindows()) { w.webContents.send('settings:changed', s); w.webContents.setZoomFactor(s.uiZoom / 100) }
 }
 

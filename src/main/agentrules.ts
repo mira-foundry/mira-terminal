@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } fr
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { boardServerSpec } from './tasks'
+import { noLinks } from './safepath'
 import { hookCmd } from './agentevents'
 
 export const NOTES = '.mira-notes.md'
@@ -45,6 +46,8 @@ async function hideFromGit(dir: string): Promise<boolean> {
 export async function addNote(dir: string, text: string): Promise<void> {
   if (!(await hideFromGit(dir))) return
   const f = join(dir, NOTES)
+  // a cloned repository could make it a link to a file elsewhere (~/.ssh/authorized_keys)
+  if (!noLinks(dir, f)) return
   try {
     const old = existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter((l) => l.startsWith('- ')) : []
     const lines = [...old, `- ${new Date().toISOString().slice(0, 16).replace('T', ' ')} ${text}`].slice(-20)
@@ -59,9 +62,10 @@ export const notesRule = () => `Mira writes news about this folder (the main bra
 export async function writeRulesFile(agent: string, dir: string, rules: string): Promise<void> {
   const r = RULES_FILE[agent]
   if (!r || !(await hideFromGit(dir))) return
-  try { mkdirSync(join(dir, dirname(r.path)), { recursive: true }); writeFileSync(join(dir, r.path), r.head + rules + '\n') } catch { /* the agent works without them */ }
+  // never through a link a repository planted : the file would be written elsewhere
+  if (noLinks(dir, join(dir, r.path))) try { mkdirSync(join(dir, dirname(r.path)), { recursive: true }); if (noLinks(dir, join(dir, r.path))) writeFileSync(join(dir, r.path), r.head + rules + '\n') } catch { /* the agent works without them */ }
   const hooks = join(dir, AGY_HOOKS)
-  if (agent === 'antigravity' && !existsSync(hooks)) try {
+  if (agent === 'antigravity' && !existsSync(hooks) && noLinks(dir, hooks)) try {
     writeFileSync(hooks, JSON.stringify({ mira: { PreInvocation: [{ type: 'command', command: hookCmd('working') }], Stop: [{ type: 'command', command: hookCmd('done') }] } }, null, 1))
   } catch { /* Mira reads its screen instead */ }
 }

@@ -9,8 +9,9 @@ import { stopMapServer } from './mapserver'
 import { claudeKeychainService, listAccounts } from './accounts'
 import { isMac } from './platform'
 
-// what stays on this Mac when settings are shared : the microphone, the shell, the proxy (it can hold a password)
-const LOCAL = ['voiceMic', 'shell', 'proxyUrl', 'noProxy']
+// what stays on this Mac when settings are shared : the microphone, the shell, the proxy (it can hold a password), and
+// the phone (its pairing code opens this computer's terminals : a shared file must never turn it on with a known code)
+const LOCAL = ['voiceMic', 'shell', 'proxyUrl', 'noProxy', 'phoneAccess', 'phoneToken', 'phonePort']
 
 /* before the app is ready : graphics without the GPU, when an app flickers or draws badly on some screens */
 export function earlyGraphics(): void {
@@ -39,6 +40,8 @@ export function registerAdvanced(): void {
       const s = j?.mira === 'settings' ? j.settings : j
       if (!s || typeof s !== 'object' || Array.isArray(s)) return { error: 'This is not a Mira settings file' }
       for (const k of LOCAL) delete s[k]
+      // an agent's extra arguments are never taken from a file : they could add hooks or settings that run commands
+      if (s.agents && typeof s.agents === 'object') for (const a of Object.values(s.agents as Record<string, unknown>)) if (a && typeof a === 'object') delete (a as Record<string, unknown>).args
       // every value is checked as if set by hand : anything unknown or out of range is dropped
       applySettings(s)
       return { ok: true }

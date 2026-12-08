@@ -1,7 +1,8 @@
 /* Customize : what your agents can use (plugins, MCP servers, skills, subagents, rules, commands, hooks), read from their own config.
    Only names, descriptions and paths are read : never keys, tokens or environment values. */
 import { ipcMain, shell } from 'electron'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { dirname, basename, join, resolve, sep } from 'node:path'
 import { isKnown } from './projects'
@@ -107,8 +108,15 @@ export function registerCustomize(): void {
   ipcMain.handle('customize:open', (_e, p: string) => {
     const r = resolve(p)
     const ok = [join(H, '.claude'), join(H, '.codex')].some((d) => r.startsWith(d + sep)) || isKnown(r.split(`${sep}.claude${sep}`)[0]) || isKnownRoot(r)
-    // text config files only : an .app or .command a cloned repository ships would run on openPath
-    return ok && /\.(md|json|jsonc|toml|ya?ml|txt)$/i.test(r) && existsSync(r) ? shell.openPath(r) : 'refused'
+    if (!ok || !existsSync(r)) return 'refused'
+    // text config files only, read where a link leads : a cloned repository can ship review.md as a link to an .app or
+    // a .command, which would run on openPath. On macOS it opens in the text editor, whatever the file says it is
+    let real: string
+    try { real = realpathSync(r) } catch { return 'refused' }
+    const text = /\.(md|json|jsonc|toml|ya?ml|txt)$/i
+    if (!text.test(r) || !text.test(real) || !lstatSync(real).isFile()) return 'refused'
+    if (process.platform === 'darwin') return new Promise<string>((done) => execFile('open', ['-t', real], (e) => done(e ? 'refused' : '')))
+    return shell.openPath(real)
   })
 }
 // up to the root of the drive : / on macOS and Linux, C:\\ on Windows

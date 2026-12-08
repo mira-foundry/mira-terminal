@@ -27,6 +27,8 @@ export function redact(text: string): string {
 
 function report(): string {
   const s = { ...getSettings() } as Record<string, unknown>
+  // the phone's pairing code opens this computer's terminals : never in a report
+  if (s.phoneToken) s.phoneToken = '[hidden]'
   s.voiceVocabulary = `${String(s.voiceVocabulary ?? '').split('\n').filter(Boolean).length} lines`
   const projects = listProjects()
   const voice = MODELS.filter((m) => existsSync(join(app.getPath('userData'), 'voice', m.file, '.ready'))).map((m) => m.label)
