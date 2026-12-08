@@ -32,6 +32,17 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   // the + menu of a server or of one of its projects
   const [menu, setMenu] = useState<{ s: Srv; path?: string; top: number; left: number } | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  // a new project on the server : its name, written in the menu ; the folder is made there and a terminal opens in it
+  const [naming, setNaming] = useState<{ name: string; error?: string; busy?: boolean } | null>(null)
+  useEffect(() => { if (!menu) setNaming(null) }, [menu])
+  const create = async () => {
+    if (!menu || !naming?.name.trim() || naming.busy) return
+    const s = menu.s, name = naming.name.trim()
+    setNaming({ name, busy: true })
+    const r = await window.mira.servers.newProject(s.id, name)
+    if (!r.path) { setNaming({ name, error: r.error ?? 'Could not make it' }); return }
+    setMenu(null); setOpen((o) => new Set(o).add(s.id)); read(s.id); onOpen(s, r.path)
+  }
   useEffect(() => {
     if (!menu) return
     const out = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setMenu(null) }
@@ -102,7 +113,7 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
         </div>
       )}
       {menu && (
-        <div ref={box} style={{ top: Math.min(menu.top, window.innerHeight - 280), left: menu.left }} className="fixed z-50 w-56 rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
+        <div ref={box} style={{ top: Math.min(menu.top, window.innerHeight - 340), left: menu.left }} className="fixed z-50 w-56 rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
           <div className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
           <button onClick={() => { onOpen(menu.s, menu.path); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><SquareTerminal size={14} />Terminal</button>
           {Object.keys(AGENT_LABEL).filter((a) => menu.s.agents[a]).map((a) => (
@@ -111,6 +122,13 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
           {!menu.path && (
             <>
               <div className="my-1 h-px bg-line" />
+              {naming
+                ? <div className="px-1.5 py-1">
+                    <input autoFocus value={naming.name} onChange={(e) => setNaming({ name: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') void create(); if (e.key === 'Escape') setNaming(null) }} placeholder="Project name" spellCheck={false} aria-label="New project name" disabled={naming.busy}
+                      className="h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
+                    <div className={`mt-1 px-1 text-meta ${naming.error ? 'text-bad' : 'text-text-3'}`}>{naming.error ?? (naming.busy ? 'Making it on the server…' : 'A new folder in ~/projects on this server. Enter to make it.')}</div>
+                  </div>
+                : <button onClick={() => setNaming({ name: '' })} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
               <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
             </>

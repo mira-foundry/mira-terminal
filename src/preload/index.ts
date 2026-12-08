@@ -97,6 +97,7 @@ const mira = {
     removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>,
     // an address, or the ssh command a provider shows ; need: 'password' asks for it (used once, to add this computer's key) ; pubkey : the key to add at the provider when the server takes keys only
     add: (input: string, password?: string) => ipcRenderer.invoke('servers:add', input, password) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; addedAt: number; plain?: boolean }; error?: string; need?: 'password'; who?: string; pubkey?: string }>,
+    newProject: (id: string, name: string) => ipcRenderer.invoke('servers:newProject', id, name) as Promise<{ path?: string; error?: string }>,
     projects: (id: string) => ipcRenderer.invoke('servers:projects', id) as Promise<string[] | null>,
     open: (id: string, path?: string, agent?: string) => ipcRenderer.invoke('servers:open', id, path, agent) as Promise<string | null>
   },

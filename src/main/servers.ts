@@ -216,6 +216,17 @@ export function registerServers(): void {
     if (!r.ok) return null
     return r.out.split('\n').map((l) => l.trim().replace(/\/\.git$/, '')).filter((l) => /^\/[A-Za-z0-9._/ -]+$/.test(l)).sort((a, b) => basename(a).localeCompare(basename(b)))
   })
+  /* a new project on the server : a folder in ~/projects, with git so it shows among the server's projects */
+  ipcMain.handle('servers:newProject', async (_e, id: string, name: string) => {
+    const s = load().find((x) => x.id === id)
+    if (!s) return { error: 'Unknown server' }
+    if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$/.test(name)) return { error: 'A name of letters, numbers, dots and dashes, without spaces' }
+    const r = await sshRun(of(s), `sh -c ${q(`mkdir -p ~/projects && cd ~/projects && if [ -e ${name} ]; then echo MIRA-EXISTS; else mkdir ${name} && cd ${name} && { git init -q 2>/dev/null || true; } && pwd; fi`)}`)
+    if (r.out.includes('MIRA-EXISTS')) return { error: `${name} is already in the server's projects folder` }
+    const path = r.out.trim().split('\n').pop() ?? ''
+    if (!r.ok || !/^\/[A-Za-z0-9._/ -]+$/.test(path)) return { error: 'Mira could not make this folder on the server' }
+    return { path }
+  })
   /* a terminal or an agent on the server, in a project folder, as a command for a tab. It runs in tmux when the server has it :
      the session goes on when the connection drops or this computer sleeps, and opening it again joins it */
   ipcMain.handle('servers:open', (_e, id: string, path?: string, agent?: string) => {
