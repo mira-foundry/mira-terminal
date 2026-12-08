@@ -275,7 +275,7 @@ function clean(raw: Record<string, unknown>): Settings {
         mode: pick(a.mode, da.mode, oneOf('inherit', 'default', 'edits', 'plan', 'auto', 'yolo')),
         args: pick(a.args, da.args, (x) => typeof x === 'string' && x.length < 400 && !/[\n\r;&|`$<>]/.test(x)),
         // the model this agent always uses in Mira (its tabs and the diagram) ; empty : the agent's own default
-        model: pick(a.model, da.model, (x) => typeof x === 'string' && /^[\w.:[\]-]{0,80}$/.test(x))
+        model: pick(a.model, da.model, (x) => typeof x === 'string' && /^(?!-)[\w.:[\]-]{0,80}$/.test(x))
       }]
     }))
   }

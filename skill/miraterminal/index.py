@@ -156,7 +156,8 @@ def list_files() -> list[str]:
             continue
         if any(f == v or f.startswith(v + "/") for v in vend):
             continue
-        if (ROOT / f).is_file():
+        # never a link : a repository could point config.py at ~/.aws/credentials, which would then be read and summarised
+        if (ROOT / f).is_file() and not (ROOT / f).is_symlink():
             keep.append(f)
     return sorted(keep)
 
@@ -475,12 +476,24 @@ class Index:
 
 # --- queries -----------------------------------------------------------------------------------------------------
 
+
+def write_mira(p: Path, text: str) -> None:
+    """Writes a file of .miraterminal/ in the project, refusing a link (a cloned repository can ship index.json as a link to
+    ~/.zshrc) or a folder that leads out of the project."""
+    base = ROOT.resolve()
+    if p.parent.is_symlink() or p.is_symlink():
+        raise PermissionError(f"{p} is a link: Mira does not write through it")
+    p.parent.mkdir(exist_ok=True)
+    d = p.parent.resolve()
+    if d != base / p.parent.name or (p.exists() and not p.is_file()):
+        raise PermissionError(f"{p} is outside the project")
+    p.write_text(text)
+
 def load() -> dict:
     p = ROOT / ".miraterminal" / "index.json"
     if not p.exists():
         idx = Index().build().to_json()
-        p.parent.mkdir(exist_ok=True)
-        p.write_text(json.dumps(idx, indent=1))
+        write_mira(p, json.dumps(idx, indent=1))
         return idx
     return json.loads(p.read_text())
 
@@ -751,8 +764,7 @@ def main():
     if a.cmd == "build":
         idx = Index().build().to_json()
         p = ROOT / ".miraterminal" / "index.json"
-        p.parent.mkdir(exist_ok=True)
-        p.write_text(json.dumps(idx, indent=1))
+        write_mira(p, json.dumps(idx, indent=1))
         src = [i for i in idx["files"].values() if i["kind"] == "source"]
         print(f"{p}: {len(idx['files'])} files, {len(src)} source, {sum(len(i['imports']) for i in src)} imports, "
               f"{sum(len(i['routes']) for i in src)} routes, {sum(1 for i in src for c in i['http_calls'] if c.get('handler'))} matched HTTP calls")

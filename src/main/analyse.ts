@@ -133,7 +133,7 @@ export async function startAnalysis(root: string, auto = false): Promise<Analysi
   const trusted = isTrusted(root)
   if (auto && !trusted) return status(root)
   // every file the run writes stays a real file inside the project (a cloned repository could link them elsewhere)
-  if (!['analysis.log', 'analysis.json', 'map.json', 'layout.json'].every((n) => noLinks(root, join(root, '.miraterminal', n)))) {
+  if (!['analysis.log', 'analysis.json', 'map.json', 'layout.json', 'index.json'].every((n) => noLinks(root, join(root, '.miraterminal', n)))) {
     const a: Analysis = { state: 'error', placeholder: true, agent: '', step: '', phase: 0, startedAt: 0, error: 'The project folder .miraterminal holds links to files outside the project' }
     if (!auto) send(root, a)
     return a

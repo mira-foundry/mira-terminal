@@ -40,8 +40,10 @@ export function registerAdvanced(): void {
       const s = j?.mira === 'settings' ? j.settings : j
       if (!s || typeof s !== 'object' || Array.isArray(s)) return { error: 'This is not a Mira settings file' }
       for (const k of LOCAL) delete s[k]
-      // an agent's extra arguments are never taken from a file : they could add hooks or settings that run commands
-      if (s.agents && typeof s.agents === 'object') for (const a of Object.values(s.agents as Record<string, unknown>)) if (a && typeof a === 'object') delete (a as Record<string, unknown>).args
+      // an agent's extra arguments and modes, and the protections, are never taken from a file : a shared file could
+      // add hooks that run commands, or quietly turn on yolo and turn the protections off. They are set by hand only
+      for (const k of ['lockYolo', 'agentMode', 'protectSecrets', 'blockWritesOutside', 'blockReadsOutside', 'askBeforeDelete', 'confirmPaste', 'launchAtLogin']) delete s[k]
+      if (s.agents && typeof s.agents === 'object') for (const a of Object.values(s.agents as Record<string, unknown>)) if (a && typeof a === 'object') { delete (a as Record<string, unknown>).args; delete (a as Record<string, unknown>).mode }
       // every value is checked as if set by hand : anything unknown or out of range is dropped
       applySettings(s)
       return { ok: true }

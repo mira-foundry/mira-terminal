@@ -60,6 +60,7 @@ EOF
 else
   pkill -f "$DIR/serve.mjs" 2>/dev/null || true
   # its log holds the pairing link : readable by this user only
+  rm -f "$DIR/serve.log"
   ( umask 077; nohup "$NODE" "$DIR/serve.mjs" > "$DIR/serve.log" 2>&1 & )
   echo "Running in the background (no systemd here: start it again after a reboot with: cd $DIR && node serve.mjs)."
 fi

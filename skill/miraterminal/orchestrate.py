@@ -837,7 +837,7 @@ def run():
     # an external system nothing is linked to has no proof: it is left out
     final["nodes"] = [x for x in final["nodes"] if x["id"] in used or x["id"] in kids or x.get("files") or x["kind"] == "user"]
     mp = ROOT / ".miraterminal" / "map.json"
-    mp.write_text(json.dumps(final, indent=1))
+    IX.write_mira(mp, json.dumps(final, indent=1))
     t_map = time.time() - T0
     emit(4, f"Diagram drawn: {len(final['nodes'])} blocks, {len(final['links'])} links", first_map=round(t_map, 1), nodes=len(final["nodes"]), links=len(final["links"]),
          reader_links=n_reader, bad_proofs=bad, lost=sum(lost.values()))
@@ -914,7 +914,7 @@ Answer with this JSON only, compact, no prose:
         for fw in final["flows"]:
             fw["steps"] = [st for st in fw["steps"] if (st["from"], st["to"]) in kept or (st["to"], st["from"]) in kept or (st["from"], st["to"]) not in {(c["source"], c["target"]) for c in claims}]
         final["verified"] = {"read_again": len(verdict), "removed": len(refused), "unsure": checked["unsure"]}
-    mp.write_text(json.dumps(final, indent=1))
+    IX.write_mira(mp, json.dumps(final, indent=1))
     emit(5, "Done", done=True, verify=checked, total=round(time.time() - T0, 1), first_map=round(t_map, 1), t_blocks=round(t_blocks, 1), t_links=round(t_links, 1), t_lead=round(t_lead, 1), t_out=round(t_out, 1),
          nodes=len(final["nodes"]), links=len(final["links"]), flows=len(final["flows"]), calls=STATS["calls"], cost=round(STATS["cost"], 2), out_tokens=STATS["out"], fresh=STATS["fresh"], cache_w=STATS["cache_w"], cache_r=STATS["cache_r"], mode=A.mode, in_tokens=STATS["in"],
          bad_proofs=bad, lost=dict(lost.most_common(8)), errors=STATS["errors"][:3])
@@ -952,7 +952,7 @@ def main():
     emit(1, "Listing the files")
     FULL = IX.Index().build().to_json()
     (ROOT / ".miraterminal").mkdir(exist_ok=True)
-    (ROOT / ".miraterminal" / "index.json").write_text(json.dumps(FULL, indent=1))
+    IX.write_mira(ROOT / ".miraterminal" / "index.json", json.dumps(FULL, indent=1))
     idx = FULL["files"]
     SRC = sorted(f for f, i in idx.items() if i["kind"] == "source" and (not i.get("test") or not A.skip_tests) and not IX_NOISE.search(f))
     TESTS = sorted(f for f, i in idx.items() if i["kind"] == "source" and i.get("test")) if A.skip_tests else []

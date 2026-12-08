@@ -1,6 +1,6 @@
 /* The message box under an agent's terminal : files picked in a dialog, images pasted (kept in a temporary folder so the agent can read them) */
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,8 @@ const EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 
 // pasted images and screenshots : a folder of this user's own (0700), made once per launch, never a shared fixed path
 let paste = ''
-const pasteDir = () => paste && existsSync(paste) ? paste : (paste = mkdtempSync(join(tmpdir(), 'mira-paste-')))
+const ours = (d: string) => { try { const st = lstatSync(d); return st.isDirectory() && (st.mode & 0o077) === 0 && (!process.getuid || st.uid === process.getuid()) } catch { return false } }
+const pasteDir = () => (paste && ours(paste) ? paste : (paste = mkdtempSync(join(tmpdir(), 'mira-paste-'))))
 
 export function registerComposer(): void {
   ipcMain.handle('composer:pick', async (e, cwd?: string) => {

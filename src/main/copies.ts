@@ -16,7 +16,8 @@ export type Copy = { cwd: string; branch: string; base: string; root: string }
 type Res = { ok: boolean; out: string; err: string }
 
 const git = (cwd: string, args: string[]): Promise<Res> => new Promise((res) => {
-  execFile('git', args, { cwd, timeout: 60_000, maxBuffer: 8_000_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' } },
+  // core.fsmonitor off : a project's own .git/config (a folder from an archive) never runs a program when Mira looks
+  execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, timeout: 60_000, maxBuffer: 8_000_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' } },
     (e, out, err) => res({ ok: !e, out: String(out).trim(), err: String(err).trim() }))
 })
 const same = (a: string, b: string) => resolve(a) === resolve(b)

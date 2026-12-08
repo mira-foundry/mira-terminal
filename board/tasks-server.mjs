@@ -4,8 +4,8 @@
    time under a lock, so several agents and the board can work at the same moment, and writes each change to
    .miraterminal/activity.log : the history of every task, from the idea to done.
    Run with Node (Mira runs it with its own binary : ELECTRON_RUN_AS_NODE=1). Arguments : --agent <name> [--root <project>] */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined }
 const AGENT = (arg('--agent') || 'agent').replace(/[^a-z0-9-]/gi, '').slice(0, 30) || 'agent'
@@ -23,12 +23,21 @@ function findRoot() {
 const ROOT = findRoot()
 const DIR = join(ROOT, '.miraterminal'), FILE = join(DIR, 'tasks.json'), LOG = join(DIR, 'activity.log'), LOCK = join(DIR, 'tasks.lock')
 
+/* A cloned repository can ship .miraterminal (or a file in it) as a link to a file elsewhere (activity.log -> ~/.zshrc) :
+   every read and write goes through here, and refuses a link or a folder that leads out of the project */
+const isLink = (p) => { try { return lstatSync(p).isSymbolicLink() } catch { return false } }
+function safe(f) {
+  if (isLink(DIR) || isLink(f)) return false
+  try { const r = realpathSync(ROOT), d = realpathSync(DIR); return d === join(r, '.miraterminal') || d.startsWith(r + sep) } catch { return !existsSync(DIR) }
+}
+
 const STATUSES = ['backlog', 'todo', 'progress', 'review', 'done', 'canceled']
 const PRIORITY = ['none', 'urgent', 'high', 'medium', 'low']
 const prefixOf = () => basename(ROOT).replace(/[^a-z]/gi, '').slice(0, 3).toUpperCase() || 'TSK'
 
 function read() {
   try {
+    if (!safe(FILE)) throw new Error('link')
     const j = JSON.parse(readFileSync(FILE, 'utf8'))
     const tasks = Array.isArray(j.tasks) ? j.tasks.filter((t) => t && typeof t === 'object' && typeof t.id === 'string') : []
     const max = Math.max(0, ...tasks.map((t) => Number(String(t.id).split('-').pop()) || 0))
@@ -38,6 +47,7 @@ function read() {
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 // one writer at a time : Mira's board takes the same lock (a folder, made or not in one step)
 function locked(fn) {
+  if (!safe(FILE) || !safe(LOCK)) throw new Error('The task board file is a link to somewhere else: Mira does not write through it')
   mkdirSync(DIR, { recursive: true })
   for (let i = 0; ; i++) {
     try { mkdirSync(LOCK); break } catch {
@@ -50,18 +60,21 @@ function locked(fn) {
     const f = read()
     const out = fn(f)
     const tmp = FILE + '.' + process.pid + '.tmp'
+    if (!safe(FILE) || !safe(tmp)) throw new Error('The task board file is a link to somewhere else: Mira does not write through it')
     writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n')
     renameSync(tmp, FILE)
     return out
   } finally { rmSync(LOCK, { recursive: true, force: true }) }
 }
 function log(id, what, title) {
+  if (!safe(LOG)) return
   try { appendFileSync(LOG, JSON.stringify({ at: new Date().toISOString(), who: AGENT, id, what, title }) + '\n') } catch { /* the history misses a line, the board does not */ }
 }
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : undefined)
 const line = (t) => `${t.id} [${t.status}]${t.priority ? ` ${PRIORITY[t.priority]}` : ''} ${t.title}${t.labels?.length ? ` (${t.labels.join(', ')})` : ''}${t.parent ? ` ⊂ ${t.parent}` : ''}`
 const history = (id) => {
+  if (!safe(LOG)) return []
   try { return readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter((e) => e && e.id === id) } catch { return [] }
 }
 const entry = (e) => `${e.at.slice(0, 16).replace('T', ' ')} ${e.who}: ${e.id} ${e.what}${e.title ? ` · ${e.title}` : ''}`
@@ -70,6 +83,7 @@ const entry = (e) => `${e.at.slice(0, 16).replace('T', ' ')} ${e.who}: ${e.id} $
 let offset = -1
 function changes() {
   let text = ''
+  if (!safe(LOG)) return 'No change on the board yet.'
   try { text = readFileSync(LOG, 'utf8') } catch { return 'No change on the board yet.' }
   const all = text.split('\n').filter(Boolean)
   const from = offset < 0 ? Math.max(0, all.length - 15) : offset

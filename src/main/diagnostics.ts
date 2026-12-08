@@ -28,11 +28,12 @@ export function redact(text: string): string {
 function report(): string {
   const s = { ...getSettings() } as Record<string, unknown>
   // the phone's pairing code opens this computer's terminals : never in a report
-  if (s.phoneToken) s.phoneToken = '[hidden]'
+  const token = String(s.phoneToken ?? '')
+  if (token) s.phoneToken = '[hidden]'
   s.voiceVocabulary = `${String(s.voiceVocabulary ?? '').split('\n').filter(Boolean).length} lines`
   const projects = listProjects()
   const voice = MODELS.filter((m) => existsSync(join(app.getPath('userData'), 'voice', m.file, '.ready'))).map((m) => m.label)
-  return redact([
+  const text = redact([
     'Mira Terminal diagnostics',
     `Made ${new Date().toISOString()}`,
     '',
@@ -47,6 +48,8 @@ function report(): string {
     `Recent errors (${errors.length})`,
     ...(errors.length ? errors : ['none'])
   ].join('\n'))
+  // anywhere else it shows (a phone socket that failed logs its address with the code)
+  return token.length >= 16 ? text.split(token).join('[hidden]') : text
 }
 
 export function registerDiagnostics(): void {

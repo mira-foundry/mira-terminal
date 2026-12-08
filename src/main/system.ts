@@ -58,8 +58,7 @@ export function registerSystem(create: () => void): void {
     const cli: Record<string, string> = { 'Visual Studio Code': 'code', Cursor: 'cursor', Zed: 'zed' }
     if (!cli[a]) return shell.openPath(path)
     // single quotes : a folder named with $( ) or backticks is never run by the shell
-    const quoted = process.platform === 'win32' ? JSON.stringify(path) : `'${path.replace(/'/g, `'\\''`)}'`
-    if (process.platform === 'win32' && /[%^&|<>!"]/.test(path)) return Promise.resolve('This folder name cannot be opened from Mira')
+    const quoted = `'${path.replace(/'/g, `'\\''`)}'`
     return shellOut(`${cli[a]} ${quoted} && echo ok`, 8000).then((o) => (o.endsWith('ok') ? '' : `${a} is not installed`))
   })
   whenSaved(apply)

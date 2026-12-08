@@ -33,6 +33,8 @@ async function hideFromGit(dir: string): Promise<boolean> {
   if (!common) return false
   if (hidden.has(common)) return true
   const f = join(common, 'info', 'exclude')
+  // a folder from an archive can make it a link to a file elsewhere (~/.bashrc)
+  if (!noLinks(common, f)) return false
   try {
     const now = existsSync(f) ? readFileSync(f, 'utf8') : ''
     const missing = HIDDEN.map((p) => `/${p}`).filter((p) => !now.split('\n').includes(p))

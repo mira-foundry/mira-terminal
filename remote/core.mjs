@@ -77,7 +77,8 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
 
   const server = createServer(async (req, res) => {
     // reached on a public address : nothing, not even the page (see privateIp)
-    if (!privateIp(req.socket.localAddress)) { req.socket.destroy(); return }
+    // and from a private address : a cloud server's public IP reaches it on a private one (NAT), so both ends are checked
+    if (!privateIp(req.socket.localAddress) || !privateIp(req.socket.remoteAddress)) { req.socket.destroy(); return }
     const url = new URL(req.url ?? '/', 'http://x')
     const path = url.pathname
     // the app itself : public, it holds nothing (the data needs the token)
@@ -130,7 +131,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   /* live terminals : one socket per phone ; it follows one session at a time */
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
   server.on('upgrade', (req, socket, head) => {
-    if (!privateIp(socket.localAddress)) { socket.destroy(); return }
+    if (!privateIp(socket.localAddress) || !privateIp(socket.remoteAddress)) { socket.destroy(); return }
     const url = new URL(req.url ?? '/', 'http://x')
     if (url.pathname !== '/ws' || !ok(url.searchParams.get('t'))) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
