@@ -13,8 +13,9 @@ import QRCode from 'qrcode'
 import { isKnown, listProjects } from './projects'
 
 // plain : a server reached over SSH only, nothing installed on it (no mira-serve, no phone) ; its terminals live in tmux
+// models : the local models Ollama holds on it, each one a chat to open ; commands : the user's own (another model, another tool), by name
 // ssh : user@host (or an alias of ~/.ssh/config) ; sshPort when it is not 22 ; key : the private key that opens it, when Mira added one or the user named one
-export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; addedAt: number; plain?: boolean }
+export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; addedAt: number; plain?: boolean }
 const file = () => join(app.getPath('userData'), 'servers.json')
 const load = (): Server[] => { try { return JSON.parse(readFileSync(file(), 'utf8')) as Server[] } catch { return [] } }
 const save = (l: Server[]) => writeFileSync(file(), JSON.stringify(l, null, 1), { mode: 0o600 })
@@ -129,7 +130,12 @@ async function addKey(t: Target, host: string, password: string): Promise<{ key?
 // the agents a server can run, by Mira's id : the command that starts each
 const SERVER_AGENTS: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent', copilot: 'copilot', grok: 'grok', antigravity: 'agy' }
 // which of them are installed, read in a login shell so they are found where the user installed them
-const FIND_AGENTS = `bash -lc ${q(Object.entries(SERVER_AGENTS).map(([id, c]) => `command -v ${c} >/dev/null 2>&1 && echo ${id}`).join('; ') + '; echo MIRA-OK')}`
+const FIND_AGENTS = `bash -lc ${q(Object.entries(SERVER_AGENTS).map(([id, c]) => `command -v ${c} >/dev/null 2>&1 && echo ${id}`).join('; ') + `; command -v ollama >/dev/null 2>&1 && ollama list 2>/dev/null | awk 'NR>1{print "MODEL:"$1}'; echo MIRA-OK`)}`
+// what that answer holds : the agents installed, and the models Ollama serves there
+const detect = (out: string) => {
+  const found = out.split(/\s+/)
+  return { agents: Object.fromEntries(Object.keys(SERVER_AGENTS).map((id) => [id, found.includes(id)])), models: found.filter((w) => /^MODEL:[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/.test(w)).map((w) => w.slice(6)) }
+}
 
 /* mira-serve packed for the server : its files, without node_modules */
 function pack(): Promise<{ archive: string; script: string }> {
@@ -162,13 +168,31 @@ export function registerServers(): void {
       r = await sshRun(t, FIND_AGENTS, 25000, trust)
       if (!r.ok || !r.out.includes('MIRA-OK')) return { error: `The password is right, but ${p.host} refuses the key Mira added: its SSH settings do not allow keys for ${t.dest}.` }
     }
-    const found = new Set(r.out.split(/\s+/))
-    const agents = Object.fromEntries(Object.keys(SERVER_AGENTS).map((id) => [id, found.has(id)]))
+    const { agents, models } = detect(r.out)
     const same = (x: Server) => x.ssh === t.dest && (x.sshPort ?? 22) === (t.port ?? 22)
     const old = load().find(same)
-    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old?.name ?? p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true }
+    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old?.name ?? p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, models, commands: old?.commands, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true }
     save([...load().filter((x) => !same(x)), server])
     return { server: shown(server) }
+  })
+  // what the server has now, read again : an agent or a model installed since it was added
+  ipcMain.handle('servers:refresh', async (_e, id: string) => {
+    const s = load().find((x) => x.id === id)
+    if (!s) return false
+    const r = await sshRun(of(s), FIND_AGENTS, 25000)
+    if (!r.ok || !r.out.includes('MIRA-OK')) return false
+    const now = detect(r.out)
+    save(load().map((x) => (x.id === id ? { ...x, agents: s.plain ? now.agents : { ...x.agents, ...now.agents }, models: now.models } : x)))
+    return true
+  })
+  /* the user's own commands on a server, shown in its menu next to the agents : a model served another way than with
+     Ollama, another coding tool. Each runs on the server, in the project chosen, in tmux like the rest */
+  ipcMain.handle('servers:setCommands', (_e, id: string, list: { name: string; run: string }[]) => {
+    if (!Array.isArray(list) || list.length > 20) return false
+    const ok = list.every((c) => c && typeof c.name === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,30}$/.test(c.name) && typeof c.run === 'string' && c.run.trim().length > 0 && c.run.length <= 400 && !/[\n\r]/.test(c.run))
+    if (!ok || new Set(list.map((c) => c.name)).size !== list.length) return false
+    save(load().map((x) => (x.id === id ? { ...x, commands: list.map((c) => ({ name: c.name, run: c.run.trim() })) } : x)))
+    return true
   })
   /* mira-serve on a server already added (its agents followed from a phone, how full it is, projects sent to it) : the
      command that installs it, to run in a terminal tab (it may ask for sudo). It leaves a mark when it ends well */
@@ -233,9 +257,13 @@ export function registerServers(): void {
     const s = load().find((x) => x.id === id)
     if (!s) return null
     if (path !== undefined && (typeof path !== 'string' || !/^\/[A-Za-z0-9._/ -]*$/.test(path))) return null
-    if (agent !== undefined && (typeof agent !== 'string' || !Object.hasOwn(SERVER_AGENTS, agent))) return null
-    const run = agent ? SERVER_AGENTS[agent] : ''
-    const name = `mira-${(path ? basename(path) : 'home').replace(/[^A-Za-z0-9_-]/g, '-')}-${agent || 'shell'}`
+    // an agent by its id, a local model (model:name, a chat with it through Ollama) or one of the user's commands (cmd:name)
+    if (agent !== undefined && typeof agent !== 'string') return null
+    const run = !agent ? '' : Object.hasOwn(SERVER_AGENTS, agent) ? SERVER_AGENTS[agent]
+      : agent.startsWith('model:') && s.models?.includes(agent.slice(6)) ? `ollama run ${q(agent.slice(6))}`
+      : agent.startsWith('cmd:') ? s.commands?.find((c) => c.name === agent.slice(4))?.run ?? null : null
+    if (run === null) return null
+    const name = `mira-${(path ? basename(path) : 'home').replace(/[^A-Za-z0-9_-]/g, '-')}-${(agent || 'shell').replace(/[^A-Za-z0-9_-]/g, '-')}`
     const then = run ? `${run}; exec $SHELL -l` : ''
     const inner = `cd ${path ? q(path) : '~'} 2>/dev/null || cd ~; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name}${then ? ` ${q(then)}` : ''}; else ${then || 'exec $SHELL -l'}; fi`
     return `ssh -t ${argsText(of(s))} ${s.ssh} ${q(`bash -lc ${q(inner)}`)}`

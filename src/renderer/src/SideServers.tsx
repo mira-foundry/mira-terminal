@@ -3,7 +3,7 @@
    when the connection drops or this computer sleeps ; opening it again joins it. Checking each server once a minute keeps
    its SSH connection open. */
 import { useEffect, useRef, useState } from 'react'
-import { Cloud, FolderGit2, Plus, Settings2, SquareTerminal, X } from 'lucide-react'
+import { Cloud, FolderGit2, MessageSquare, Plus, Settings2, SquareTerminal, TerminalSquare, X } from 'lucide-react'
 import { useServers, stateLabel, type Srv } from './WhereAgentsRun'
 
 export type ServerTab = { key: number; title: string; remote: { server: string; path?: string; agent?: string; job?: boolean } }
@@ -27,14 +27,22 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   const [fold, setFold] = useState(false)
   // each open server's projects, read once it is opened (and again with the menu's Refresh)
   const [projects, setProjects] = useState<Record<string, string[] | null | undefined>>({})
-  const read = (id: string) => { setProjects((p) => ({ ...p, [id]: undefined })); void window.mira.servers.projects(id).then((l) => setProjects((p) => ({ ...p, [id]: l }))) }
+  const read = (id: string) => { setProjects((p) => ({ ...p, [id]: undefined })); void window.mira.servers.projects(id).then((l) => setProjects((p) => ({ ...p, [id]: l }))); void window.mira.servers.refresh(id).then((ok) => ok && reload()) }
   useEffect(() => { for (const s of servers) if (open.has(s.id) && !(s.id in projects)) read(s.id) }, [servers, open])
   // the + menu of a server or of one of its projects
   const [menu, setMenu] = useState<{ s: Srv; path?: string; top: number; left: number } | null>(null)
   const box = useRef<HTMLDivElement>(null)
   // a new project on the server : its name, written in the menu ; the folder is made there and a terminal opens in it
   const [naming, setNaming] = useState<{ name: string; error?: string; busy?: boolean } | null>(null)
-  useEffect(() => { if (!menu) setNaming(null) }, [menu])
+  useEffect(() => { if (!menu) { setNaming(null); setCommand(null) } }, [menu])
+  // one of the user's own commands for this server, being written : its name in the menu and what it runs there
+  const [command, setCommand] = useState<{ name: string; run: string; error?: string } | null>(null)
+  // the menu shows the server as it is now (a command added or removed), not as it was when it opened
+  const menuServer = menu ? servers.find((x) => x.id === menu.s.id) ?? menu.s : null
+  const saveCommands = async (s: Srv, list: { name: string; run: string }[]) => {
+    if (!(await window.mira.servers.setCommands(s.id, list))) { setCommand((c) => c && { ...c, error: 'A short name (letters, numbers), not already used, and a command' }); return }
+    setCommand(null); reload()
+  }
   const create = async () => {
     if (!menu || !naming?.name.trim() || naming.busy) return
     const s = menu.s, name = naming.name.trim()
@@ -113,22 +121,41 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
         </div>
       )}
       {menu && (
-        <div ref={box} style={{ top: Math.min(menu.top, window.innerHeight - 340), left: menu.left }} className="fixed z-50 w-56 rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
+        <div ref={box} style={{ top: Math.max(8, Math.min(menu.top, window.innerHeight - 440)), left: menu.left }} className="fixed z-50 max-h-[80vh] w-60 overflow-y-auto rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
           <div className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
           <button onClick={() => { onOpen(menu.s, menu.path); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><SquareTerminal size={14} />Terminal</button>
           {Object.keys(AGENT_LABEL).filter((a) => menu.s.agents[a]).map((a) => (
             <button key={a} onClick={() => { onOpen(menu.s, menu.path, a); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Plus size={14} />{AGENT_LABEL[a]}</button>
           ))}
+          {/* the local models Ollama holds on the server : a chat with one, in the terminal */}
+          {menuServer?.models?.map((m) => (
+            <button key={m} onClick={() => { onOpen(menu.s, menu.path, `model:${m}`); setMenu(null) }} title={`Chat with ${m}, run by Ollama on this server`} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><MessageSquare size={14} className="shrink-0" /><span className="min-w-0 truncate">{m}</span></button>
+          ))}
+          {menuServer?.commands?.map((c) => (
+            <div key={c.name} className="group/c relative">
+              <button onClick={() => { onOpen(menu.s, menu.path, `cmd:${c.name}`); setMenu(null) }} title={c.run} className="flex h-8 w-full items-center gap-2 rounded-sm pr-7 pl-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><TerminalSquare size={14} className="shrink-0" /><span className="min-w-0 truncate">{c.name}</span></button>
+              <button onClick={() => void saveCommands(menuServer, menuServer.commands!.filter((x) => x.name !== c.name))} title="Remove this command" className="absolute top-1/2 right-1.5 hidden h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text group-hover/c:grid"><X size={12} /></button>
+            </div>
+          ))}
           {!menu.path && (
             <>
               <div className="my-1 h-px bg-line" />
+              {command
+                ? <div className="px-1.5 py-1">
+                    <input autoFocus value={command.name} onChange={(e) => setCommand({ ...command, name: e.target.value, error: undefined })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setCommand(null) }} placeholder="Name, like Qwen" spellCheck={false} aria-label="Command name"
+                      className="h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
+                    <input value={command.run} onChange={(e) => setCommand({ ...command, run: e.target.value, error: undefined })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && menuServer) void saveCommands(menuServer, [...(menuServer.commands ?? []), { name: command.name.trim(), run: command.run }]); if (e.key === 'Escape') setCommand(null) }} placeholder="Command on the server" spellCheck={false} aria-label="Command to run on the server"
+                      className="mt-1 h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 font-mono text-meta text-text outline-none placeholder:text-text-3 focus:border-text-3" />
+                    <div className={`mt-1 px-1 text-meta ${command.error ? 'text-bad' : 'text-text-3'}`}>{command.error ?? 'What you would type on the server to start it. Enter to keep it in this menu.'}</div>
+                  </div>
+                : <button onClick={() => { setNaming(null); setCommand({ name: '', run: '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Plus size={14} />Add a command…</button>}
               {naming
                 ? <div className="px-1.5 py-1">
                     <input autoFocus value={naming.name} onChange={(e) => setNaming({ name: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') void create(); if (e.key === 'Escape') setNaming(null) }} placeholder="Project name" spellCheck={false} aria-label="New project name" disabled={naming.busy}
                       className="h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
                     <div className={`mt-1 px-1 text-meta ${naming.error ? 'text-bad' : 'text-text-3'}`}>{naming.error ?? (naming.busy ? 'Making it on the server…' : 'A new folder in ~/projects on this server. Enter to make it.')}</div>
                   </div>
-                : <button onClick={() => setNaming({ name: '' })} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
+                : <button onClick={() => { setCommand(null); setNaming({ name: '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
               <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
             </>

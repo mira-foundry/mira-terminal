@@ -295,7 +295,7 @@ export function App() {
     if (!c) { say('Mira cannot open this server'); return }
     const where = path ? path.split('/').filter(Boolean).pop() : s.name
     setPage(null); setPicked(null); setCurrent(null)
-    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
+    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent.replace(/^(model|cmd):/, '') : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
     focusTerm()
   }
   /* a job on a server Mira starts in a tab (setting up mira-serve, sending a project) : under its server too, never in
