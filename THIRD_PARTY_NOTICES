@@ -39,7 +39,8 @@ Voice models, downloaded on request : OpenAI Whisper (MIT License) and NVIDIA Pa
 
 --------------------------------------------------------------------------------
 
-The marks of the model families (src/renderer/src/modelMarks.ts) are taken from Lobe Icons
+The marks of the model families (src/renderer/src/modelMarks.ts) and Antigravity's mark
+(src/renderer/src/assets/agents/antigravity.svg) are taken from Lobe Icons
 (https://github.com/lobehub/lobe-icons), under the MIT License:
 
 MIT License

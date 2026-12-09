@@ -15,6 +15,7 @@ const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Cod
    name (qwen3:8b reads Qwen3 8b), one of the user's commands by the name they gave it, else a terminal */
 export const remoteLabel = (agent?: string) => {
   if (!agent) return 'Terminal'
+  if (agent === 'ollama-start') return 'Ollama'
   if (agent.startsWith('cmd:')) return agent.slice(4)
   if (!agent.startsWith('model:')) return AGENT_LABEL[agent] ?? agent
   const [name, tag] = (agent.slice(6).split('/').pop() ?? '').split(':')
@@ -27,7 +28,7 @@ export function RemoteIcon({ agent, size = 14 }: { agent?: string; size?: number
     const mark = modelMark(agent.slice(6))
     return mark ? <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" className="shrink-0 text-text" aria-hidden>{mark.map((d) => <path key={d.slice(0, 16)} d={d} />)}</svg> : <Bot size={size} className="shrink-0 text-text-2" />
   }
-  if (agent.startsWith('cmd:')) return <TerminalSquare size={size} className="shrink-0 text-text-2" />
+  if (agent.startsWith('cmd:') || agent === 'ollama-start') return <TerminalSquare size={size} className="shrink-0 text-text-2" />
   return <AgentIcon id={agent} size={size} />
 }
 const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
@@ -67,10 +68,42 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   const box = useRef<HTMLDivElement>(null)
   // a new project on the server : its name, written in the menu ; the folder is made there and a terminal opens in it
   const [naming, setNaming] = useState<{ name: string; error?: string; busy?: boolean } | null>(null)
-  useEffect(() => { if (!menu) { setNaming(null); setCommand(null); setStop(null) } }, [menu])
+  useEffect(() => { if (!menu) { setNaming(null); setCommand(null); setStop(null); setStart(null); setRenaming(null) } }, [menu])
+  // the server's own name, written in its menu : what the sidebar shows ; its address stays on hover
+  const [renaming, setRenaming] = useState<{ name: string; error?: boolean } | null>(null)
+  const rename = async (s: Srv) => {
+    if (!renaming?.name.trim()) return
+    if (!(await window.mira.servers.rename(s.id, renaming.name))) { setRenaming({ ...renaming, error: true }); return }
+    setMenu(null); reload()
+  }
   /* a pod rented by the hour, stopped from here once the work is done : asked first, since what runs on it ends and
      only /workspace is kept */
   const [stop, setStop] = useState<{ busy?: boolean; error?: string } | null>(null)
+  /* a stopped pod started again from here, by its provider's API : the API key is asked the first time and kept. The
+     pod then shows as starting until it answers ; Mira looks every few seconds, for a few minutes */
+  const [start, setStart] = useState<{ busy?: string; error?: string; key?: string; cmd?: string } | null>(null)
+  const [booting, setBooting] = useState<Set<string>>(new Set())
+  const startPod = async (s: Srv, key?: string) => {
+    setStart({ busy: 'Asking RunPod to start the pod…' })
+    if (key !== undefined && !(await window.mira.servers.podKey(key))) { setStart({ key, error: 'This does not look like a RunPod API key' }); return }
+    const r = await window.mira.servers.startPod(s.id)
+    if (r.need === 'key') { setStart({ key: '', error: r.error }); return }
+    if (!r.ok) { setStart({ error: r.error ?? 'The pod did not start' }); return }
+    setMenu(null); setBooting((b) => new Set(b).add(s.id))
+    let n = 0
+    const t = setInterval(async () => {
+      const up = (await window.mira.servers.status(s.id)) === 'running'
+      if (up || ++n >= 36) { clearInterval(t); setBooting((b) => { const x = new Set(b); x.delete(s.id); return x }); reload(); if (up) read(s.id) }
+    }, 10000)
+  }
+  /* a pod that cannot start again (its GPU taken, or deleted) is made anew at RunPod : the new one's SSH command, pasted
+     here, puts it in the place of the old one, with its name and commands */
+  const replacePod = async (s: Srv, cmd: string) => {
+    setStart({ busy: 'Connecting to the new pod…' })
+    const r = await window.mira.servers.add(cmd, undefined, true, s.id)
+    if (!r.server) { setStart({ error: r.error ?? 'Mira could not connect to this pod', cmd }); return }
+    setMenu(null); reload(); read(r.server.id)
+  }
   const stopPod = async (s: Srv) => {
     setStop({ busy: true })
     const r = await window.mira.servers.stopPod(s.id)
@@ -103,6 +136,13 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   // a server added or forgotten elsewhere (Add a server, Manage) shows here at once ; the one just added, open
   useEffect(() => { const f = (e: Event) => { reload(); const id = (e as CustomEvent<string>).detail; if (typeof id === 'string') setOpen((o) => new Set(o).add(id)) }; window.addEventListener('mira-servers-changed', f); return () => window.removeEventListener('mira-servers-changed', f) }, [])
   const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  /* Ollama put back on a server, in a tab : Mira reads the server again every few seconds while it works, so its models
+     show in the menu as soon as it answers */
+  const startOllama = (s: Srv) => {
+    onOpen(s, undefined, 'ollama-start'); setOpen((o) => new Set(o).add(s.id))
+    let n = 0
+    const t = setInterval(() => void window.mira.servers.refresh(s.id).then(async () => { reload(); if (++n >= 60 || !(await window.mira.servers.list()).find((x) => x.id === s.id)?.ollama) clearInterval(t) }), 5000)
+  }
   const showMenu = (e: React.MouseEvent, s: Srv, path?: string) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, path, top: r.bottom + 4, left: r.left }) }
   const plus = 'hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text'
 
@@ -136,13 +176,14 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
             const folders = [...new Set([...(list ?? []), ...own.map((t) => t.remote.path).filter((p): p is string => !!p)])].sort((a, b) => base(a).localeCompare(base(b)))
             return (
               <div key={s.id} className="group/s mb-0.5">
-                <div onClick={() => toggle(s.id)} title={`${s.ssh} · ${stateLabel(state[s.id])}`}
+                <div onClick={() => toggle(s.id)} title={`${s.ssh}${s.sshPort ? `, port ${s.sshPort}` : ''} · ${stateLabel(state[s.id])}`}
                   className="flex h-8 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body hover:bg-surface-1">
                   <span className="relative shrink-0 text-text-2"><Cloud size={15} /><i className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-chrome ${dot(state[s.id])}`} /></span>
                   <span className="min-w-0 truncate text-text">{s.name}</span>
                   <svg width="8" height="8" viewBox="0 0 8 8" className={`shrink-0 text-text-3 transition-transform ${on ? '' : '-rotate-90'}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
                   <span className="flex-1" />
-                  {own.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/s:hidden">{own.length}</span>}
+                  {booting.has(s.id) ? <span className="shrink-0 text-meta text-text-3 group-hover/s:hidden">Starting…</span> : own.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/s:hidden">{own.length}</span>}
+                  {s.pod && state[s.id] === 'unreachable' && !booting.has(s.id) && <button onClick={(e) => { showMenu(e, s); void startPod(s) }} title="Start this pod again" className={`${plus} group-hover/s:grid`}><Power size={12} /></button>}
                   {s.pod && state[s.id] === 'running' && <button onClick={(e) => { showMenu(e, s); setStop({}) }} title="Stop this pod, so it is no longer billed" className={`${plus} group-hover/s:grid`}><Power size={12} /></button>}
                   <button onClick={(e) => showMenu(e, s)} title="Open a terminal or an agent on it" className={`${plus} group-hover/s:grid`}><Plus size={12} /></button>
                 </div>
@@ -177,8 +218,8 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
         </div>
       )}
       {menu && (
-        <div ref={box} style={{ top: Math.max(8, Math.min(menu.top, window.innerHeight - 440)), left: menu.left }} className="fixed z-50 max-h-[80vh] w-60 overflow-y-auto rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)]">
-          <div className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
+        <div ref={box} style={{ top: Math.max(8, Math.min(menu.top, window.innerHeight - 440)), left: menu.left }} className={`fixed z-50 max-h-[80vh] w-60 overflow-y-auto rounded-md border border-line-strong bg-bg p-1 text-body shadow-[var(--mira-shadow-float)] ${start || stop ? '[&>:not([data-keep])]:hidden' : ''}`}>
+          <div data-keep className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
           <button onClick={() => { onOpen(menu.s, menu.path); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><SquareTerminal size={14} />Terminal</button>
           {Object.keys(AGENT_LABEL).filter((a) => menu.s.agents[a]).map((a) => (
             <button key={a} onClick={() => { onOpen(menu.s, menu.path, a); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><AgentIcon id={a} size={14} />{AGENT_LABEL[a]}</button>
@@ -187,6 +228,11 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
           {menuServer?.models?.map((m) => (
             <button key={m} onClick={() => { onOpen(menu.s, menu.path, `model:${m}`); setMenu(null) }} title={`Chat with ${m}, run by Ollama on this server`} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><RemoteIcon agent={`model:${m}`} /><span className="min-w-0 truncate">{remoteLabel(`model:${m}`)}</span></button>
           ))}
+          {/* Ollama gone or stopped, its models kept on the server : put back in one click */}
+          {!menu.path && menuServer?.ollama && (
+            <button onClick={() => { startOllama(menuServer); setMenu(null) }} title={menuServer.ollama === 'missing' ? 'The models are kept in /workspace/ollama, but Ollama itself is no longer on this server: Mira installs it and starts it on them, in a tab' : 'Ollama is installed and does not answer: Mira starts it, in a tab'}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Bot size={14} className="shrink-0" /><span className="min-w-0 truncate">{menuServer.ollama === 'missing' ? 'Install Ollama and start it' : 'Start Ollama'}</span></button>
+          )}
           {menuServer?.commands?.map((c) => (
             <div key={c.name} className="group/c relative">
               <button onClick={() => { onOpen(menu.s, menu.path, `cmd:${c.name}`); setMenu(null) }} title={c.run} className="flex h-8 w-full items-center gap-2 rounded-sm pr-7 pl-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><TerminalSquare size={14} className="shrink-0" /><span className="min-w-0 truncate">{c.name}</span></button>
@@ -212,12 +258,37 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
                     <div className={`mt-1 px-1 text-meta ${naming.error ? 'text-bad' : 'text-text-3'}`}>{naming.error ?? (naming.busy ? 'Making it on the server…' : 'A new folder on this server (in /workspace on a pod, else in ~/projects). Enter to make it.')}</div>
                   </div>
                 : <button onClick={() => { setCommand(null); setNaming({ name: '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
+              {renaming
+                ? <div className="px-1.5 py-1">
+                    <input autoFocus value={renaming.name} onChange={(e) => setRenaming({ name: e.target.value })} onFocus={(e) => e.target.select()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && menuServer) void rename(menuServer); if (e.key === 'Escape') setRenaming(null) }} placeholder="Name" maxLength={40} spellCheck={false} aria-label="Server name"
+                      className="h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
+                    <div className={`mt-1 px-1 text-meta ${renaming.error ? 'text-bad' : 'text-text-3'}`}>{renaming.error ? 'A name of 1 to 40 characters' : `Enter to keep it. Its address, ${menuServer?.ssh.slice(menuServer.ssh.lastIndexOf('@') + 1)}, shows when the mouse is on it.`}</div>
+                  </div>
+                : <button onClick={() => { setNaming(null); setCommand(null); setRenaming({ name: menuServer?.name ?? '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Rename…</button>}
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
               <button onClick={() => { void window.mira.servers.setRemote(menu.s.id, false).then(reload); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Remove from Remote projects</button>
               <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
-              {menuServer?.pod && (stop
-                ? <div className="px-2.5 py-1.5">
-                    <div className={`text-meta ${stop.error ? 'text-bad' : 'text-text-2'}`}>{stop.error ?? (stop.busy ? 'Stopping the pod…' : 'Stop this pod? What runs on it ends, and only /workspace is kept. It is no longer billed for its processor; you start it again at RunPod.')}</div>
+              {menuServer?.pod && state[menuServer.id] === 'unreachable' && (start
+                ? <div data-keep className="px-2.5 py-1.5">
+                    {start.key !== undefined && <input autoFocus type="password" value={start.key} onChange={(e) => setStart({ key: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && start.key?.trim()) void startPod(menuServer, start.key); if (e.key === 'Escape') setStart(null) }} placeholder="RunPod API key" spellCheck={false} aria-label="RunPod API key"
+                      className="mb-1.5 h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 font-mono text-meta text-text outline-none placeholder:text-text-3 focus:border-text-3" />}
+                    <div className={`text-meta ${start.error ? 'text-bad' : 'text-text-2'}`}>{start.error ?? start.busy ?? 'Paste a RunPod API key that may manage pods, then Enter. Asked once: Mira keeps it encrypted on this computer, to start your pods.'}</div>
+                    {start.key !== undefined && <a href="https://console.runpod.io/user/settings" target="_blank" rel="noreferrer" className="mt-1.5 inline-block text-meta text-text underline">Open RunPod&#39;s API keys</a>}
+                    {start.error && start.key === undefined && (
+                      <>
+                        <input value={start.cmd ?? ''} onChange={(e) => setStart({ ...start, cmd: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && start.cmd?.trim()) void replacePod(menuServer, start.cmd); if (e.key === 'Escape') setStart(null) }} placeholder="New pod's SSH command" spellCheck={false} aria-label="SSH command of the new pod"
+                          className="mt-2 h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 font-mono text-meta text-text outline-none placeholder:text-text-3 focus:border-text-3" />
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <a href="https://console.runpod.io/pods" target="_blank" rel="noreferrer" className="mr-auto text-meta text-text underline">Open RunPod</a>
+                          <button onClick={() => void startPod(menuServer)} className="h-7 rounded-sm px-2.5 text-body text-text-2 hover:bg-surface-1 hover:text-text">Try again</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                : <button onClick={() => void startPod(menuServer)} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Power size={14} />Start the pod</button>)}
+              {menuServer?.pod && state[menuServer.id] !== 'unreachable' && (stop
+                ? <div data-keep className="px-2.5 py-1.5">
+                    <div className={`text-meta ${stop.error ? 'text-bad' : 'text-text-2'}`}>{stop.error ?? (stop.busy ? 'Keeping its models in /workspace, then stopping the pod…' : 'Stop this pod? What runs on it ends, and only /workspace is kept. It is no longer billed for its processor; you start it again at RunPod.')}</div>
                     {!stop.busy && <div className="mt-2 flex justify-end gap-1.5">
                       <button onClick={() => setStop(null)} className="h-7 rounded-sm px-2.5 text-body text-text-2 hover:bg-surface-1 hover:text-text">Cancel</button>
                       <button autoFocus onClick={() => void stopPod(menuServer)} className="h-7 rounded-sm border border-bad-line px-2.5 text-body text-bad hover:bg-bad-soft">{stop.error ? 'Try again' : 'Stop the pod'}</button>

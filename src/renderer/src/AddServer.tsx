@@ -54,7 +54,7 @@ export function AddServer({ remote, onClose, onAdded }: { remote?: boolean; onCl
             </>
           ) : (
             <>
-              <p>The address your provider gave you for the server.</p>
+              <p>The address your provider gave you for the server. For a RunPod pod, paste the SSH command of its Connect tab (ssh …@ssh.runpod.io): Mira follows the pod when it starts again.</p>
               <input autoFocus value={address} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="203.0.113.7" spellCheck={false} aria-label="Server address" className={`mt-3 font-mono ${field}`} />
               {who && (
                 <>

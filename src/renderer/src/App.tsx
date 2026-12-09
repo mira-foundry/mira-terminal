@@ -38,7 +38,7 @@ type Block = { id: string; label: string; color?: string; dir: string; kind?: st
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 // agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
 const HOOKED_DONE = new Set(['claude', 'codex'])
-type TermTab = { key: number; title: string; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+type TermTab = { key: number; title: string; gen?: number; move?: boolean; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
@@ -600,6 +600,28 @@ export function App() {
     }))
   }
   // agents say when they work, wait for you or finish (their hooks, see agentevents.ts) : the tab shows it, a notification tells you
+  /* Another Claude account put in use (the status bar's meter, Settings) : the Claude tabs already open follow it. Each
+     is started again on the new account and continues its own conversation there (Mira copies it to that account, see
+     agents:command) ; one in the middle of a turn, or waiting for an answer, moves when its turn is over */
+  const moveTab = async (t: TermTab) => {
+    const root = projects.find((p) => p.id === t.projectId)?.path
+    const c = await window.mira.agents.command('claude', root, { id: t.session, resume: true, mode: t.mode, copy: t.copy ? t.cwd : undefined })
+    if (!c) return
+    ptys.current.delete(t.key)
+    setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: c.command, yolo: c.mode === 'yolo', gen: (y.gen ?? 0) + 1, move: undefined, status: undefined } : y)))
+  }
+  useEffect(() => {
+    const moved = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== 'claude') return
+      const mine = tabs.filter((t) => t.agent === 'claude' && !!t.session && !t.remote && !t.done)
+      const busy = new Set(mine.filter((t) => t.status === 'working' || t.status === 'needs').map((t) => t.key))
+      if (busy.size) setTabs((l) => l.map((y) => (busy.has(y.key) ? { ...y, move: true } : y)))
+      for (const t of mine) if (!busy.has(t.key)) void moveTab(t)
+      if (mine.length) say(busy.size ? 'Claude tabs move to this account, the busy ones once their turn is over' : 'Claude tabs continue on this account', 5000)
+    }
+    window.addEventListener('mira:account', moved)
+    return () => window.removeEventListener('mira:account', moved)
+  }, [tabs, projects])
   const agentEvent = (pty: string, kind: 'working' | 'needs' | 'done'): void => {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return
@@ -616,6 +638,8 @@ export function App() {
     const tt = tabs.find((y) => y.key === key)
     const proj = projects.find((p) => p.id === tt?.projectId)
     if (kind === 'done' && tt?.task && proj) void window.mira.tasks.list(proj.path).then((r) => { const k = r?.tasks.find((z) => z.id === tt.task); if (k?.status === 'progress') void window.mira.tasks.save(proj.path, { id: k.id, status: 'review' }) })
+    // its turn is over : a tab that was to move to another account does it now
+    if (t?.move && kind === 'done') void moveTab(t)
     if (!t || kind === 'working') return
     if ((kind === 'done' && st?.notifyDone === false) || (kind === 'needs' && st?.notifyNeeds === false)) return
     const where = projects.find((p) => p.id === t.projectId)?.name
@@ -912,7 +936,7 @@ export function App() {
                 style={r ? { ...css(r, stripH(r)), opacity: panes.length > 1 && p?.id !== lay.focus ? 'calc(1 - var(--mira-inactive-dim, 0))' : undefined } : { inset: 0, visibility: 'hidden', pointerEvents: 'none' }}>
                 {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
-                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} remote={t.remote?.server} chat={t.remote?.agent?.startsWith('model:') ? { model: t.remote.agent.slice(6), label: remoteLabel(t.remote.agent) } : undefined} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView key={t.gen ?? 0} composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} remote={t.remote?.server} chat={t.remote?.agent?.startsWith('model:') ? { model: t.remote.agent.slice(6), label: remoteLabel(t.remote.agent) } : undefined} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
                       onWorking={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && (!t.agent || t.agent !== 'claude')) agentEvent(id, 'working') }}
                       onNeeds={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && t.status !== 'needs') window.mira.agentNeeds(id) }}
                       onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
