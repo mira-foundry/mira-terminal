@@ -7,7 +7,7 @@ import { devNull, homedir } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
-import { accountDirs, accountEnv, activeDir, claudeKeychainService, geminiPersonal, listAccounts, useAccount, type Account } from './accounts'
+import { accountDirs, accountEnv, accountSwitched, activeDir, claudeKeychainService, geminiPersonal, listAccounts, useAccount, type Account } from './accounts'
 import { hookCmd } from './agentevents'
 import { boardHookCmd, boardToolHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
 import { copyAt, copyRules, copyHookCmd, copyToolHookCmd } from './copies'
@@ -192,6 +192,7 @@ async function agentUsage(id: Metered): Promise<Usage | null> {
       const next = await LIMITS[id](a.dir)
       if (!next || full(next) || !useAccount(id, a.id)) continue
       switched[id] = { from: cur?.email ?? '', to: a.email, at: Date.now() }
+      accountSwitched(id)
       accounts = await accountsOf(id, true); cur = accounts.find((x) => x.active); l = next
       break
     }
@@ -318,7 +319,8 @@ export function registerAgents(): void {
       const prompt = h('working')
       if (board) prompt[0].hooks.push({ type: 'command', command: boardHookCmd() })
       if (hear) prompt[0].hooks.push({ type: 'command', command: copyHookCmd() })
-      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('tool'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done'),
+      // StopFailure : a turn ended by an error of the service (the account's limit reached) is over too : its tab can move to another account
+      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('tool'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done'), StopFailure: h('done'),
         ...(board || hear ? { PostToolUse: [{ hooks: [...(board ? [{ type: 'command', command: boardToolHookCmd() }] : []), ...(hear ? [{ type: 'command', command: copyToolHookCmd() }] : [])] }] } : {}) }
       if (st.markCommits && own.attribution === undefined && own.includeCoAuthoredBy === undefined) {
         cfg.attribution = { commit: `Made with Mira Terminal and Claude Code\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n${MIRA_COAUTHOR}`, pr: 'Made with [Mira Terminal](https://github.com/mira-foundry/mira-terminal) and Claude Code' }

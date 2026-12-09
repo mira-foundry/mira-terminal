@@ -814,7 +814,7 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
         <div className="flex min-h-12 items-center gap-3 border-t border-line py-2.5">
           <div className="min-w-0 flex-1">
             <div className="text-body text-text">Switch at the limit</div>
-            <div className="mt-0.5 text-meta text-text-3">When the account in use reaches 100%, new sessions start on the next account that still has room. Sessions already open keep theirs.</div>
+            <div className="mt-0.5 text-meta text-text-3">When the account in use reaches 100%, new sessions start on the next account that still has room. Open Claude Code tabs continue their conversation on it; other agents' open sessions keep theirs.</div>
           </div>
           <Toggle on={st.switchAtLimit} set={(v) => void window.mira.settings.set({ switchAtLimit: v })} />
         </div>
