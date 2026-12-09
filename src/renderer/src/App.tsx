@@ -777,7 +777,8 @@ export function App() {
           {/* title bar : sidebar toggle and back / forward next to the macOS window buttons, the app name stays small */}
           <div className={`drag flex h-10 shrink-0 items-center gap-1 pr-3 ${full || !isMac ? 'pl-2' : 'pl-[80px]'}`}>
             <Nav side={side} onSide={() => setSide(false)} back={canBack} fwd={canFwd} go={go} />
-            {st?.showAppName !== false && <button onClick={goHome} className="nodrag ml-auto rounded-xs px-1 text-body font-medium text-text-3 hover:text-text">Mira</button>}
+            {/* Mira's mark and name, in the theme's text colour */}
+            {st?.showAppName !== false && <button onClick={goHome} className="nodrag ml-auto flex items-center gap-1.5 rounded-xs px-1 text-body font-semibold text-text hover:opacity-80"><svg viewBox="0 0 164 136" className="h-3 w-auto" fill="currentColor" aria-hidden><polygon points="0,136 26,136 68,0 42,0" /><polygon points="48,136 74,136 98,58 72,58" /><polygon points="96,136 122,136 164,0 138,0" /></svg>Mira</button>}
           </div>
           {/* search : opens the ⌘K palette */}
           <div className="px-2 pt-1 pb-2">
