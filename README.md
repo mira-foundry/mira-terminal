@@ -38,7 +38,7 @@ You run Claude Code in one terminal, Codex in another, and lose track of both. M
 
 ### The project map
 
-Open a project and Mira draws its architecture: the apps, the services, the data and what moves between them. Each link is proven by a line of code, and the map stays up to date as the project moves. Click a block to start an agent on it.
+Open a project and your own agent draws its architecture, whichever one you use: the apps, the services, the data and what moves between them. Each link is proven by a line of code, and the map stays up to date as the project moves. Click a block to start an agent on it.
 
 </td>
 <td width="50%">
@@ -98,7 +98,7 @@ Type, paste a screenshot, drop a file or just speak. Dictation runs on your mach
 
 ### Your limits in view
 
-Several accounts, each with its usage per day, week and month, so you know which one still has room and a long task never stops halfway.
+Several accounts for each agent, each with its usage. Click a meter for the detail of every limit and to change account. When one account is full, Mira moves on to the next one that still has room, and the Claude Code tabs already open continue their conversation there, so a long task never stops halfway.
 
 </td>
 <td width="50%">
@@ -106,6 +106,13 @@ Several accounts, each with its usage per day, week and month, so you know which
 </td>
 </tr>
 </table>
+
+### And also
+
+- **Your agents on your phone.** Turn on the Phone page, scan its code, and follow and answer every agent from your phone, on your own network or through Tailscale. Add it to the Home Screen and it opens like an app.
+- **Agents that keep working on a server.** Add a VPS by the SSH command your provider gives you: agents run there in tmux and keep going while your computer is closed. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
+- **Several agents in one project.** When an agent already works in a project, the next one gets its own copy of it, and its work comes back to the main branch when it is done.
+- **Tabs that come back.** Reopen Mira and every agent tab is back, each Claude Code tab in its own conversation, with your last exchanges on top.
 
 ## Supported agents
 
@@ -117,6 +124,7 @@ Mira finds these on your computer and gives each one its logo, its message box a
   <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="docs/assets/agents/gemini.png" alt="" width="16" valign="middle" /> Gemini CLI</kbd></a> &nbsp;
   <a href="https://cursor.com/cli"><kbd><img src="docs/assets/agents/cursor.png" alt="" width="16" valign="middle" /> Cursor CLI</kbd></a> &nbsp;
   <a href="https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli"><kbd><img src="https://www.google.com/s2/favicons?domain=github.com&sz=64" alt="" width="16" valign="middle" /> GitHub Copilot CLI</kbd></a> &nbsp;
+  <a href="https://antigravity.google"><kbd><img src="https://www.google.com/s2/favicons?domain=antigravity.google&sz=64" alt="" width="16" valign="middle" /> Antigravity CLI</kbd></a> &nbsp;
   <a href="https://x.ai/cli"><kbd><img src="https://www.google.com/s2/favicons?domain=x.ai&sz=64" alt="" width="16" valign="middle" /> Grok CLI</kbd></a> &nbsp;
   <kbd>+ any CLI agent</kbd>
 </p>
@@ -161,6 +169,8 @@ pnpm install   # also rebuilds node-pty for Electron
 pnpm dev
 ```
 
+An older pnpm (10 or 11) fails with `Failed to switch pnpm to v12…`: upgrade it first (`brew upgrade pnpm` or `npm install -g pnpm@12`).
+
 | Command | What it does |
 |---|---|
 | `pnpm dev` | Runs the app with hot reload |
@@ -182,9 +192,18 @@ A repository can ship its own map, and a map can hold checks: shell commands and
 
 Trust belongs to a folder and stays after a `git pull`. Turn it off in **Settings › Privacy and security** before pulling code you have not read. The skill follows the same rule: the map server runs checks only when started with `--trust`.
 
-## The map, as a Claude Code skill
+## The map without the app
 
-The map also works on its own, inside Claude Code, without the app:
+In the app, the map is drawn by your own agent: Claude Code, Codex, Gemini CLI, Cursor CLI, Copilot CLI or Grok CLI, the one you choose in Settings, or the first one installed. The same tools also work on their own, from this repository, with any of these agents and Python 3:
+
+```bash
+python3 skill/miraterminal/orchestrate.py --root /path/to/your/project --agent codex   # draw the map: claude, codex, gemini, cursor, copilot or grok
+python3 skill/miraterminal/server.py --root /path/to/your/project                     # open it in your browser
+```
+
+Add `--trust` to the server only for a project you trust: it lets the map's checks run (shell commands, network calls).
+
+With Claude Code, the map is also a skill:
 
 ```bash
 sh install.sh /path/to/your/project          # copy the skill into the project
