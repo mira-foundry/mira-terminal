@@ -3,15 +3,36 @@
    when the connection drops or this computer sleeps ; opening it again joins it. Checking each server once a minute keeps
    its SSH connection open. */
 import { useEffect, useRef, useState } from 'react'
-import { Cloud, FolderGit2, MessageSquare, Plus, Settings2, SquareTerminal, TerminalSquare, X } from 'lucide-react'
+import { Bot, Cloud, FolderGit2, Plus, Power, Settings2, SquareTerminal, TerminalSquare, X } from 'lucide-react'
+import { AgentIcon } from './agents'
+import { modelMark } from './modelMarks'
 import { useServers, stateLabel, type Srv } from './WhereAgentsRun'
 
 export type ServerTab = { key: number; title: string; remote: { server: string; path?: string; agent?: string; job?: boolean } }
 
 const AGENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
+/* what runs in a tab on a server, said as the user knows it : an agent by its name and logo, a local model by its own
+   name (qwen3:8b reads Qwen3 8b), one of the user's commands by the name they gave it, else a terminal */
+export const remoteLabel = (agent?: string) => {
+  if (!agent) return 'Terminal'
+  if (agent.startsWith('cmd:')) return agent.slice(4)
+  if (!agent.startsWith('model:')) return AGENT_LABEL[agent] ?? agent
+  const [name, tag] = (agent.slice(6).split('/').pop() ?? '').split(':')
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}${tag && tag !== 'latest' ? ` ${tag}` : ''}`
+}
+export function RemoteIcon({ agent, size = 14 }: { agent?: string; size?: number }) {
+  if (!agent) return <SquareTerminal size={size} className="shrink-0 text-text-3" />
+  if (agent.startsWith('model:')) {
+    // its family's own mark when Mira knows it (Qwen, Llama, Mistral…), in the text's colour
+    const mark = modelMark(agent.slice(6))
+    return mark ? <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" className="shrink-0 text-text" aria-hidden>{mark.map((d) => <path key={d.slice(0, 16)} d={d} />)}</svg> : <Bot size={size} className="shrink-0 text-text-2" />
+  }
+  if (agent.startsWith('cmd:')) return <TerminalSquare size={size} className="shrink-0 text-text-2" />
+  return <AgentIcon id={agent} size={size} />
+}
 const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p
-const OPEN = 'mira.servers.open'
+const OPEN = 'mira.servers.open', FOLDED = 'mira.servers.folded'
 
 export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onManage }: {
   tabs: ServerTab[]; active: number
@@ -25,6 +46,15 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   const [open, setOpen] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(OPEN) ?? '[]')) } catch { return new Set() } })
   useEffect(() => { try { localStorage.setItem(OPEN, JSON.stringify([...open])) } catch { /* private mode */ } }, [open])
   const [fold, setFold] = useState(false)
+  /* the folders of a server that are folded (server id, then the folder's path), kept between launches : a folder shows
+     the tabs open in it under its name, and its arrow hides them. The folder of the tab in front is always unfolded */
+  const [folded, setFolded] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? '[]')) } catch { return new Set() } })
+  useEffect(() => { try { localStorage.setItem(FOLDED, JSON.stringify([...folded])) } catch { /* private mode */ } }, [folded])
+  const foldKey = (id: string, path: string) => `${id}\n${path}`
+  const flip = (k: string) => setFolded((f) => { const n = new Set(f); if (n.has(k)) n.delete(k); else n.add(k); return n })
+  const front = tabs.find((t) => t.key === active)?.remote
+  const frontKey = front?.path ? foldKey(front.server, front.path) : ''
+  useEffect(() => { if (frontKey) setFolded((f) => { if (!f.has(frontKey)) return f; const n = new Set(f); n.delete(frontKey); return n }) }, [frontKey, active])
   // each open server's projects, read once it is opened (and again with the menu's Refresh)
   const [projects, setProjects] = useState<Record<string, string[] | null | undefined>>({})
   const read = (id: string) => { setProjects((p) => ({ ...p, [id]: undefined })); void window.mira.servers.projects(id).then((l) => setProjects((p) => ({ ...p, [id]: l }))); void window.mira.servers.refresh(id).then((ok) => ok && reload()) }
@@ -34,7 +64,16 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   const box = useRef<HTMLDivElement>(null)
   // a new project on the server : its name, written in the menu ; the folder is made there and a terminal opens in it
   const [naming, setNaming] = useState<{ name: string; error?: string; busy?: boolean } | null>(null)
-  useEffect(() => { if (!menu) { setNaming(null); setCommand(null) } }, [menu])
+  useEffect(() => { if (!menu) { setNaming(null); setCommand(null); setStop(null) } }, [menu])
+  /* a pod rented by the hour, stopped from here once the work is done : asked first, since what runs on it ends and
+     only /workspace is kept */
+  const [stop, setStop] = useState<{ busy?: boolean; error?: string } | null>(null)
+  const stopPod = async (s: Srv) => {
+    setStop({ busy: true })
+    const r = await window.mira.servers.stopPod(s.id)
+    if (!r.ok) { setStop({ error: r.error ?? 'The pod did not stop' }); return }
+    setMenu(null); setProjects((p) => ({ ...p, [s.id]: null })); reload()
+  }
   // one of the user's own commands for this server, being written : its name in the menu and what it runs there
   const [command, setCommand] = useState<{ name: string; run: string; error?: string } | null>(null)
   // the menu shows the server as it is now (a command added or removed), not as it was when it opened
@@ -64,6 +103,16 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   const showMenu = (e: React.MouseEvent, s: Srv, path?: string) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, path, top: r.bottom + 4, left: r.left }) }
   const plus = 'hidden h-4 w-4 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text'
 
+  // one tab open on a server : under the server, or under its project with the project's name left out
+  const tabRow = (t: ServerTab, label: string) => (
+    <div key={t.key} className="group/t relative">
+      <div onClick={() => onTab(t.key)} className={`flex h-7 cursor-default items-center gap-2 rounded-sm pr-7 pl-2 text-body ${t.key === active ? 'bg-surface-1 text-text' : 'text-text-2 hover:bg-surface-1'}`}>
+        <RemoteIcon agent={t.remote.job ? undefined : t.remote.agent} /><span className="min-w-0 truncate">{label}</span>
+      </div>
+      <button onClick={() => onClose(t.key)} title="Close (it goes on running on the server, in tmux)"
+        className="absolute top-1/2 right-1.5 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 opacity-0 hover:bg-surface-3 hover:text-text group-hover/t:opacity-100"><X size={12} /></button>
+    </div>
+  )
   return (
     <>
       <div className="group mt-4 flex h-8 items-center gap-1 pr-2 pl-[17px]">
@@ -80,6 +129,8 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
             const on = open.has(s.id)
             const own = tabs.filter((t) => t.remote.server === s.id)
             const list = projects[s.id]
+            // its folders : its git projects, and any other folder a tab is open in (one just made, one without git)
+            const folders = [...new Set([...(list ?? []), ...own.map((t) => t.remote.path).filter((p): p is string => !!p)])].sort((a, b) => base(a).localeCompare(base(b)))
             return (
               <div key={s.id} className="group/s mb-0.5">
                 <div onClick={() => toggle(s.id)} title={`${s.ssh} · ${stateLabel(state[s.id])}`}
@@ -89,30 +140,33 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
                   <svg width="8" height="8" viewBox="0 0 8 8" className={`shrink-0 text-text-3 transition-transform ${on ? '' : '-rotate-90'}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>
                   <span className="flex-1" />
                   {own.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/s:hidden">{own.length}</span>}
+                  {s.pod && state[s.id] === 'running' && <button onClick={(e) => { showMenu(e, s); setStop({}) }} title="Stop this pod, so it is no longer billed" className={`${plus} group-hover/s:grid`}><Power size={12} /></button>}
                   <button onClick={(e) => showMenu(e, s)} title="Open a terminal or an agent on it" className={`${plus} group-hover/s:grid`}><Plus size={12} /></button>
                 </div>
                 {on && (
                   <div className="ml-3">
-                    {/* the tabs open on this server */}
-                    {own.map((t) => (
-                      <div key={t.key} className="group/t relative">
-                        <div onClick={() => onTab(t.key)} className={`flex h-7 cursor-default items-center gap-2 rounded-sm pr-7 pl-2 text-body ${t.key === active ? 'bg-surface-1 text-text' : 'text-text-2 hover:bg-surface-1'}`}>
-                          <SquareTerminal size={14} className="shrink-0 text-text-3" /><span className="min-w-0 truncate">{t.title}</span>
-                        </div>
-                        <button onClick={() => onClose(t.key)} title="Close (it goes on running on the server, in tmux)"
-                          className="absolute top-1/2 right-1.5 grid h-4 w-4 -translate-y-1/2 place-items-center rounded-xs text-text-3 opacity-0 hover:bg-surface-3 hover:text-text group-hover/t:opacity-100"><X size={12} /></button>
-                      </div>
-                    ))}
-                    {/* its git projects : a click opens a terminal in it, + an agent */}
+                    {/* the tabs open on this server itself ; those open in a folder show under that folder */}
+                    {own.filter((t) => !t.remote.path).map((t) => tabRow(t, t.title))}
+                    {/* its folders : a click opens a terminal in one that has none, + an agent ; the arrow folds the tabs open in it */}
                     {list === undefined && <div className="flex h-7 items-center pl-2 text-meta text-text-3">Reading its projects…</div>}
-                    {list === null && <div className="flex h-7 items-center pl-2 text-meta text-text-3">{state[s.id] === 'unreachable' ? 'Out of reach' : 'Could not read its projects'}</div>}
-                    {list?.length === 0 && <div className="flex h-7 items-center pl-2 text-meta text-text-3">No git project in its home folder</div>}
-                    {list?.map((p) => (
-                      <div key={p} className="group/p flex h-7 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body hover:bg-surface-1" onClick={() => onOpen(s, p)} title={`${p} · click for a terminal in it`}>
-                        <FolderGit2 size={14} className="shrink-0 text-text-3" /><span className="min-w-0 flex-1 truncate text-text-2">{base(p)}</span>
-                        <button onClick={(e) => showMenu(e, s, p)} title="Open a terminal or an agent in it" className={`${plus} group-hover/p:grid`}><Plus size={12} /></button>
-                      </div>
-                    ))}
+                    {list === null && !folders.length && <div className="flex h-7 items-center pl-2 text-meta text-text-3">{state[s.id] === 'unreachable' ? 'Out of reach' : 'Could not read its projects'}</div>}
+                    {list?.length === 0 && !folders.length && <div className="flex h-7 items-center pl-2 text-meta text-text-3">No project on it yet: + makes one</div>}
+                    {folders.map((p) => {
+                      const inside = own.filter((t) => t.remote.path === p)
+                      const k = foldKey(s.id, p), shut = folded.has(k)
+                      return (
+                        <div key={p}>
+                          <div className="group/p flex h-7 cursor-default items-center gap-2 rounded-sm pr-2 pl-2 text-body hover:bg-surface-1" onClick={() => (inside.length ? flip(k) : onOpen(s, p))} title={inside.length ? `${p} · click to ${shut ? 'show' : 'hide'} what is open in it` : `${p} · click for a terminal in it`}>
+                            <FolderGit2 size={14} className="shrink-0 text-text-3" /><span className="min-w-0 truncate text-text-2">{base(p)}</span>
+                            {inside.length > 0 && <svg width="8" height="8" viewBox="0 0 8 8" className={`shrink-0 text-text-3 transition-transform ${shut ? '-rotate-90' : ''}`} aria-hidden><path d="M1 2.2h6L4 6.2z" fill="currentColor" /></svg>}
+                            <span className="flex-1" />
+                            {shut && inside.length > 0 && <span className="shrink-0 text-meta text-text-3 tnum group-hover/p:hidden">{inside.length}</span>}
+                            <button onClick={(e) => showMenu(e, s, p)} title="Open a terminal or an agent in it" className={`${plus} group-hover/p:grid`}><Plus size={12} /></button>
+                          </div>
+                          {!shut && <div className="ml-4">{inside.map((t) => tabRow(t, t.remote.job ? t.title : remoteLabel(t.remote.agent)))}</div>}
+                        </div>
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -125,11 +179,11 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
           <div className="truncate px-2.5 pt-1.5 pb-1 text-meta text-text-3">{menu.path ? `${base(menu.path)} on ${menu.s.name}` : menu.s.name}</div>
           <button onClick={() => { onOpen(menu.s, menu.path); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><SquareTerminal size={14} />Terminal</button>
           {Object.keys(AGENT_LABEL).filter((a) => menu.s.agents[a]).map((a) => (
-            <button key={a} onClick={() => { onOpen(menu.s, menu.path, a); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Plus size={14} />{AGENT_LABEL[a]}</button>
+            <button key={a} onClick={() => { onOpen(menu.s, menu.path, a); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><AgentIcon id={a} size={14} />{AGENT_LABEL[a]}</button>
           ))}
           {/* the local models Ollama holds on the server : a chat with one, in the terminal */}
           {menuServer?.models?.map((m) => (
-            <button key={m} onClick={() => { onOpen(menu.s, menu.path, `model:${m}`); setMenu(null) }} title={`Chat with ${m}, run by Ollama on this server`} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><MessageSquare size={14} className="shrink-0" /><span className="min-w-0 truncate">{m}</span></button>
+            <button key={m} onClick={() => { onOpen(menu.s, menu.path, `model:${m}`); setMenu(null) }} title={`Chat with ${m}, run by Ollama on this server`} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><RemoteIcon agent={`model:${m}`} /><span className="min-w-0 truncate">{remoteLabel(`model:${m}`)}</span></button>
           ))}
           {menuServer?.commands?.map((c) => (
             <div key={c.name} className="group/c relative">
@@ -153,11 +207,20 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
                 ? <div className="px-1.5 py-1">
                     <input autoFocus value={naming.name} onChange={(e) => setNaming({ name: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') void create(); if (e.key === 'Escape') setNaming(null) }} placeholder="Project name" spellCheck={false} aria-label="New project name" disabled={naming.busy}
                       className="h-7 w-full rounded-sm border border-line-strong bg-transparent px-2 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3" />
-                    <div className={`mt-1 px-1 text-meta ${naming.error ? 'text-bad' : 'text-text-3'}`}>{naming.error ?? (naming.busy ? 'Making it on the server…' : 'A new folder in ~/projects on this server. Enter to make it.')}</div>
+                    <div className={`mt-1 px-1 text-meta ${naming.error ? 'text-bad' : 'text-text-3'}`}>{naming.error ?? (naming.busy ? 'Making it on the server…' : 'A new folder on this server (in /workspace on a pod, else in ~/projects). Enter to make it.')}</div>
                   </div>
                 : <button onClick={() => { setCommand(null); setNaming({ name: '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
               <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
+              {menuServer?.pod && (stop
+                ? <div className="px-2.5 py-1.5">
+                    <div className={`text-meta ${stop.error ? 'text-bad' : 'text-text-2'}`}>{stop.error ?? (stop.busy ? 'Stopping the pod…' : 'Stop this pod? What runs on it ends, and only /workspace is kept. It is no longer billed for its processor; you start it again at RunPod.')}</div>
+                    {!stop.busy && <div className="mt-2 flex justify-end gap-1.5">
+                      <button onClick={() => setStop(null)} className="h-7 rounded-sm px-2.5 text-body text-text-2 hover:bg-surface-1 hover:text-text">Cancel</button>
+                      <button autoFocus onClick={() => void stopPod(menuServer)} className="h-7 rounded-sm border border-bad-line px-2.5 text-body text-bad hover:bg-bad-soft">{stop.error ? 'Try again' : 'Stop the pod'}</button>
+                    </div>}
+                  </div>
+                : <button onClick={() => { setNaming(null); setCommand(null); setStop({}) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Power size={14} />Stop the pod…</button>)}
             </>
           )}
         </div>

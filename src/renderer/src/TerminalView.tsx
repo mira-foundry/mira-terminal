@@ -1,4 +1,5 @@
 /* A terminal: xterm.js wired to a pty in the main process */
+import { ModelBox } from './ModelBox'
 import { useEffect, useRef, useState } from 'react'
 import { settingsNow, useSettings } from './settings'
 import { terminalTheme, WEIGHTS } from './appearance'
@@ -28,7 +29,13 @@ const fontOf = (f?: string) => {
   return f ? `"${f}", ${base}` : base
 }
 
-type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
+type Props = {
+  /* a tab on a server, by the server's id : tmux owns the mouse there and hands what was selected to the clipboard
+     (OSC 52) ; a file dropped or an image pasted is sent to the server first, and its path there is what gets typed */
+  remote?: string
+  // a chat with a local model on that server : Mira's own message box goes under it (see ModelBox)
+  chat?: { model: string; label: string }
+  composer?: { agent: string; placeholder: string }; onPty?: (id: string) => void; cwd?: string; run?: string; once?: boolean; agent?: string; label?: string; active: boolean; focus?: boolean; onTitle?: (t: string) => void; onExit?: (code: number) => void; onIdle?: () => void
   /* the agent shows on screen that it works ("esc to interrupt", "esc to cancel") and when that goes away : for agents whose hooks
      do not say it (Codex only says when it is done, Gemini, Cursor, Copilot and Grok say nothing) */
   onWorking?: () => void
@@ -40,10 +47,41 @@ type Props = { composer?: { agent: string; placeholder: string }; onPty?: (id: s
 // the mode the agent's footer shows, as Mira's settings name it
 const MODE_KEY: Record<string, string> = { Ask: 'default', 'Accept edits': 'edits', Plan: 'plan', Auto: 'auto', Bypass: 'yolo' }
 
-export function TerminalView({ composer, onPty, cwd, run, once, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, onNeeds, previous, onPreviousClose, onTurn, onMode }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, onNeeds, previous, onPreviousClose, onTurn, onMode }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
+  const remoteRef = useRef(remote); remoteRef.current = remote
+  // the message box of a chat with a model takes the images dropped or pasted on the terminal above it
+  const boxAdd = useRef<((files: File[]) => void) | null>(null)
+  // what happens to a file on its way to the server, said over the terminal for a moment
+  const [sending, setSending] = useState('')
+  /* local files sent to the tab's server, their paths there typed into the terminal (quoted for a shell is not needed :
+     Mira names them without spaces) */
+  const sendFiles = async (paths: string[]) => {
+    const id = remoteRef.current, pty = api.current?.id
+    if (!id || !pty || !paths.length) return
+    setSending(paths.length === 1 ? 'Sending the file to the server…' : `Sending ${paths.length} files to the server…`)
+    const sent = await Promise.all(paths.map((p) => window.mira.servers.upload(id, p)))
+    const ok = sent.map((r) => r.path).filter((p): p is string => !!p)
+    if (ok.length) window.mira.term.write(pty, `\x1b[200~${ok.join(' ')} \x1b[201~`)
+    const bad = sent.find((r) => r.error)?.error
+    setSending(bad ?? ''); if (bad) setTimeout(() => setSending(''), 4000)
+    api.current?.term.focus()
+  }
+  // an image held by the clipboard (a screenshot) : saved, then sent like a dropped file. False when there is none
+  const pasteImage = async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith('image/'))
+        if (!type) continue
+        if (boxAdd.current) { boxAdd.current([new File([await item.getType(type)], `screenshot.${type.slice(6)}`, { type })]); return true }
+        const local = await window.mira.composer.image(new Uint8Array(await (await item.getType(type)).arrayBuffer()), type.slice(6))
+        if (local) { await sendFiles([local]); return true }
+      }
+    } catch { /* the clipboard cannot be read as items : text it is */ }
+    return false
+  }
   const [ring, setRing] = useState(false)
   const labelRef = useRef(label)
   const activeRef = useRef(active)
@@ -124,6 +162,15 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
       scrollback: st?.scrollback ?? 10000, scrollSensitivity: st?.scrollSpeed ?? 1, scrollOnUserInput: st?.scrollOnInput ?? true, macOptionIsMeta: st?.optionAsMeta ?? false, allowProposedApi: true, theme: terminalTheme(st), fontWeight: WEIGHTS[st?.fontWeight ?? 'normal'].n, fontWeightBold: WEIGHTS[st?.fontWeight ?? 'normal'].b
     })
     const fit = new FitAddon()
+    /* On a server the session lives in tmux, which takes the mouse : a drag selects there (through what scrolled away
+       too) and, on release, tmux sends the text for the clipboard (OSC 52). Only for those tabs, and only to write :
+       a program never reads the clipboard this way */
+    if (remote) term.parser.registerOscHandler(52, (data) => {
+      const b64 = data.slice(data.indexOf(';') + 1)
+      if (!b64 || b64 === '?' || b64.length > 4_000_000) return true
+      try { void navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))) } catch { /* not base64 : nothing copied */ }
+      return true
+    })
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri)))
     /* links a program sends as terminal hyperlinks (Claude Code does, localhost included) : xterm's default asks in a dialog,
@@ -150,7 +197,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
       if (isMac || !ev.ctrlKey || !ev.shiftKey || ev.altKey || ev.metaKey) return true
       if (ev.code === 'KeyC' && term.hasSelection()) { ev.preventDefault(); if (ev.type === 'keydown') void navigator.clipboard.writeText(term.getSelection()); return false }
       // the browser would paste a second time (Ctrl+Shift+V is also its own paste), skipping the multi-line check
-      if (ev.code === 'KeyV') { ev.preventDefault(); if (ev.type === 'keydown') void navigator.clipboard.readText().then((t) => { if (t) { pasting.current = true; term.paste(t) } }); return false }
+      if (ev.code === 'KeyV') {
+        ev.preventDefault()
+        const text = () => void navigator.clipboard.readText().then((t) => { if (t) { pasting.current = true; term.paste(t) } })
+        // on a server, an image in the clipboard (a screenshot) is sent there and its path typed ; anything else is pasted as text
+        if (ev.type === 'keydown') { if (remoteRef.current) void pasteImage().then((done) => { if (!done) text() }); else text() }
+        return false
+      }
       // the app's own shortcuts are not typed into the shell ; every other Ctrl+Shift key (Ctrl+_ undo, Ctrl+^, Ctrl+@) still is
       return !APP_KEYS.test(ev.code)
     })
@@ -384,6 +437,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
       if (e.defaultPrevented || !e.dataTransfer.files.length) return
       e.preventDefault()
       const ps = [...e.dataTransfer.files].map((f) => window.mira.composer.pathOf(f)).filter(Boolean)
+      if (boxAdd.current) { boxAdd.current([...e.dataTransfer.files]); return }
+      // on a server the files do not exist : they are sent there first
+      if (remote) { void sendFiles(ps); return }
       const t = ps.map((p) => (composer || agent ? refOf(p, cwd) : shellQuote(p))).join(' ')
       if (t) paste(t + ' ')
       api.current?.term.focus()
@@ -407,8 +463,10 @@ export function TerminalView({ composer, onPty, cwd, run, once, agent, label, ac
       </div>
       </div>
       {front && composer && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><Composer agent={composer.agent} view={view} status={status} showFooter={cover?.height === null} focused={focus && active} paste={paste} keys={keys} focusTerm={() => api.current?.term.focus()} cwd={cwd} voice={voice} onRaw={() => setRaw(true)} /></div>}
+      {remote && chat && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><ModelBox server={remote} model={chat.model} label={chat.label} focused={focus && active} write={keys} register={(f) => { boxAdd.current = f }} /></div>}
       {ring && <div className="pointer-events-none absolute inset-0 border border-warn" />}
       {dropOver && <div className="pointer-events-none absolute inset-1.5 z-[2] rounded-md border border-accent-line bg-accent-soft" />}
+      {sending && <div className="pointer-events-none absolute right-3 bottom-3 z-[3] rounded-sm border border-line-strong bg-bg px-2.5 py-1.5 text-meta text-text-2 shadow-[var(--mira-shadow-float)]">{sending}</div>}
       {ask && (
         <div className="absolute top-3 right-3 z-10 w-80 rounded-md border border-line-strong bg-bg p-3 shadow-[var(--mira-shadow-float)]">
           <div className="text-body text-text">Paste {lines} lines?</div>

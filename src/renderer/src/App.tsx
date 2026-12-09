@@ -1,7 +1,7 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { isVoiceKey, keyLabel, parseKey } from './voicekey'
 import { WhereAgentsRun } from './WhereAgentsRun'
-import { SideServers } from './SideServers'
+import { SideServers, RemoteIcon, remoteLabel } from './SideServers'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -149,7 +149,7 @@ export function App() {
   const jumping = useRef(false)
   const [, bump] = useState(0)
 
-  const say = useCallback((t: string) => { setToast(t); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(undefined), 2500) }, [])
+  const say = useCallback((t: string, ms = 2500) => { setToast(t); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(undefined), ms) }, [])
 
   useEffect(() => {
     void window.mira.info().then((i) => { setHome(i.home); setVersion(i.version) })
@@ -250,6 +250,7 @@ export function App() {
     const copy = current ? await window.mira.copies.prepare(current.path, a.id) : null
     const c = await window.mira.agents.command(a.id, current?.path, { id: session, copy: copy?.cwd })
     if (!c) { say(`${a.label} is not installed`); return }
+    if (c.note) say(c.note, 15000)
     addTerm({ title: a.label, run: c.command, agent: a.id, session, yolo: c.mode === 'yolo', ...(copy ? { cwd: copy.cwd, copy: true } : {}) }, into)
   }
   /* the phone : it starts an agent in a project (Mira opens the tab, the phone follows it), and lets go of a terminal
@@ -287,7 +288,6 @@ export function App() {
   const focusTerm = () => setTimeout(() => window.dispatchEvent(new Event('mira-focus-term')))
   /* a terminal or an agent on a server : a tab of the home space, shown under its server in the sidebar. The same one
      already open is shown again rather than joined twice */
-  const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity' }
   const goServerTab = (key: number) => { setPage(null); setPicked(null); setCurrent(null); setLay((l) => L.selectTab(l, key), '-'); focusTerm() }
   const openOnServer = async (s: { id: string; name: string }, path?: string, agent?: string) => {
     const same = tabs.find((t) => t.remote?.server === s.id && !t.remote.job && t.remote.path === path && t.remote.agent === agent)
@@ -296,7 +296,7 @@ export function App() {
     if (!c) { say('Mira cannot open this server'); return }
     const where = path ? path.split('/').filter(Boolean).pop() : s.name
     setPage(null); setPicked(null); setCurrent(null)
-    addTerm({ title: `${agent ? AGENT_NAMES[agent] ?? agent.replace(/^(model|cmd):/, '') : 'Terminal'} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
+    addTerm({ title: `${remoteLabel(agent)} · ${where}`, run: c, remote: { server: s.id, path, agent } }, undefined, null)
     focusTerm()
   }
   /* a job on a server Mira starts in a tab (setting up mira-serve, sending a project) : under its server too, never in
@@ -353,6 +353,7 @@ export function App() {
     const copy = a?.installed ? await window.mira.copies.prepare(current.path, id) : null
     const c = a?.installed ? await window.mira.agents.command(id, current.path, { id: session, copy: copy?.cwd }) : null
     if (!a || !c) { say(`${a?.label ?? 'The default agent'} is not installed`); return }
+    if (c.note) say(c.note, 15000)
     let run = c.command
     if (id === 'claude') {
       const ctx = [
@@ -374,6 +375,7 @@ export function App() {
     const copy = a?.installed ? await window.mira.copies.prepare(p.path, id) : null
     const c = a?.installed ? await window.mira.agents.command(id, p.path, { id: session, copy: copy?.cwd }) : null
     if (!a || !c) { say(`${a?.label ?? 'This agent'} is not installed`); return false }
+    if (c.note) say(c.note, 15000)
     const run = id === 'claude' ? `${c.command} --append-system-prompt '${ctx.replace(/'/g, `'\\''`)}'` : c.command
     if (current?.id !== p.id) open(p)
     setPage(null)
@@ -723,7 +725,7 @@ export function App() {
 
   // the icon says what the tab is : an agent's logo, a file, a note or a terminal
   // a part of the map opened in a terminal is still a terminal : its icon is the terminal's (the part shows in the tab's header)
-  const tabIcon = (t: TermTab) => t.file ? <FileCode2 size={ICON} /> : t.agent || t.live ? <AgentIcon id={(t.agent || t.live)!} /> : t.note ? <FileText size={ICON} /> : t.run && !t.block ? <Sparkles size={ICON} /> : <SquareTerminal size={ICON} />
+  const tabIcon = (t: TermTab) => t.remote && !t.remote.job ? <RemoteIcon agent={t.remote.agent} size={ICON} /> : t.file ? <FileCode2 size={ICON} /> : t.agent || t.live ? <AgentIcon id={(t.agent || t.live)!} /> : t.note ? <FileText size={ICON} /> : t.run && !t.block ? <Sparkles size={ICON} /> : <SquareTerminal size={ICON} />
   // and on its right, what is going on : the agent works, waits for you, is done, or skips every prompt
   const tabBadge = (t: TermTab) => t.yolo ? <span title="Skips all prompts" className="shrink-0 text-bad"><ShieldOff size={12} /></span> : null
   const tabTip = (t: TermTab) => [current?.name, t.block && t.block.label !== t.title ? t.block.label : null, t.title].filter(Boolean).join(' › ')
@@ -912,7 +914,7 @@ export function App() {
                 style={r ? { ...css(r, stripH(r)), opacity: panes.length > 1 && p?.id !== lay.focus ? 'calc(1 - var(--mira-inactive-dim, 0))' : undefined } : { inset: 0, visibility: 'hidden', pointerEvents: 'none' }}>
                 {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
                       onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
-                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} remote={t.remote?.server} chat={t.remote?.agent?.startsWith('model:') ? { model: t.remote.agent.slice(6), label: remoteLabel(t.remote.agent) } : undefined} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
                       onWorking={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && (!t.agent || t.agent !== 'claude')) agentEvent(id, 'working') }}
                       onNeeds={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && t.status !== 'needs') window.mira.agentNeeds(id) }}
                       onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
@@ -1075,7 +1077,7 @@ export function App() {
           {voice === 'listening' ? <><i className="h-2 w-2 animate-pulse rounded-full bg-bad" />Listening<span className="text-text-3">{st?.voiceMode === 'hold' ? `release ${keyLabel(st?.voiceKey)} to stop` : `${keyLabel(st?.voiceKey)} to stop`}</span></> : <>Writing</>}
         </div>
       )}
-      {toast && <div className="pointer-events-none fixed bottom-10 left-1/2 -translate-x-1/2 rounded-md border border-line-strong bg-bg px-3 py-1.5 text-body text-text shadow-[var(--mira-shadow-float)]">{toast}</div>}
+      {toast && <div className="pointer-events-none fixed bottom-10 left-1/2 -translate-x-1/2 max-w-[min(640px,90vw)] rounded-md border border-line-strong bg-bg px-3 py-1.5 text-body text-text shadow-[var(--mira-shadow-float)]">{toast}</div>}
     </div>
   )
 }
