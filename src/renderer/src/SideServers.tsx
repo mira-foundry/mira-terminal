@@ -42,8 +42,9 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   onAdd: () => void; onManage: (s: { id: string; name: string }) => void
 }) {
   const { servers: all, state, reload } = useServers(false)
-  // only the machines the user put in Remote projects (a server added for the phone stays out), and any with a tab open
-  const servers = all.filter((s) => s.remote || tabs.some((t) => t.remote.server === s.id))
+  /* only the machines the user put in Remote projects : a server added for the phone stays out, even with a terminal open
+     on it (that terminal shows in the tabs only) */
+  const servers = all.filter((s) => s.remote)
   // which servers are open, kept between launches
   const [open, setOpen] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(OPEN) ?? '[]')) } catch { return new Set() } })
   useEffect(() => { try { localStorage.setItem(OPEN, JSON.stringify([...open])) } catch { /* private mode */ } }, [open])
@@ -152,7 +153,6 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
                     {/* its folders : a click opens a terminal in one that has none, + an agent ; the arrow folds the tabs open in it */}
                     {list === undefined && <div className="flex h-7 items-center pl-2 text-meta text-text-3">Reading its projects…</div>}
                     {list === null && !folders.length && <div className="flex h-7 items-center pl-2 text-meta text-text-3">{state[s.id] === 'unreachable' ? 'Out of reach' : 'Could not read its projects'}</div>}
-                    {list?.length === 0 && !folders.length && <div className="flex h-7 items-center pl-2 text-meta text-text-3">No project on it yet: + makes one</div>}
                     {folders.map((p) => {
                       const inside = own.filter((t) => t.remote.path === p)
                       const k = foldKey(s.id, p), shut = folded.has(k)
