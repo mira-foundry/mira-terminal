@@ -622,6 +622,8 @@ export function App() {
     window.addEventListener('mira:account', moved)
     return () => window.removeEventListener('mira:account', moved)
   }, [tabs, projects])
+  // an account Mira put in use itself (one just added, the next one at the limit) : the same as one chosen by the user
+  useEffect(() => window.mira.onAccountSwitched((agent) => window.dispatchEvent(new CustomEvent('mira:account', { detail: agent }))), [])
   const agentEvent = (pty: string, kind: 'working' | 'needs' | 'done'): void => {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return

@@ -175,7 +175,7 @@ export function UsageMeters() {
         const sw = u.switched && Date.now() - u.switched.at < 600_000 ? u.switched : null
         const who = (e?: string) => (e ? (st?.hideEmail ? maskEmail(e) : e) : 'another account')
         const head = [NAMES[u.id] ?? u.id, u.account && `on ${who(u.account)}`].filter(Boolean).join(' ')
-        const moved = sw ? `\n${who(sw.from)} reached its limit: new sessions start on ${who(sw.to)}. Sessions already open keep their account until you restart them.` : ''
+        const moved = sw ? `\n${who(sw.from)} reached its limit: new sessions start on ${who(sw.to)}. Open Claude Code tabs continue their conversation on it; other agents keep their account until you restart them.` : ''
         return (
           <button key={u.id} title={`${head}\n${tip}${moved}\nClick for the detail`} className="flex items-center gap-1.5 rounded-xs hover:text-text"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((o) => (o?.id === u.id ? null : { id: u.id, left: Math.max(8, Math.min(r.left, window.innerWidth - 300)), bottom: window.innerHeight - r.top + 6 })) }}>

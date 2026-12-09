@@ -218,6 +218,12 @@ const mira = {
     }
   },
   agentNeeds: (pty: string) => ipcRenderer.send('agent:needs', pty),
+  // Mira put another account of an agent in use itself (one just added, the next one at the limit)
+  onAccountSwitched: (fn: (agent: string) => void) => {
+    const h = (_: unknown, agent: string) => fn(agent)
+    ipcRenderer.on('accounts:switched', h)
+    return () => { ipcRenderer.off('accounts:switched', h) }
+  },
   onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done') => void) => {
     const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done') => fn(pty, kind)
     ipcRenderer.on('agent:event', h)

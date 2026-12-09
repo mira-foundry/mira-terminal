@@ -1,7 +1,7 @@
 /* Accounts : several sign-ins of each agent on one Mac, each in its own folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME,
    CURSOR_CONFIG_DIR, COPILOT_HOME, GROK_HOME). The system account is the agent's usual folder. Mira stores no password : each
    agent signs in itself, in a terminal. Extra accounts share the system account's settings (plugins, skills, MCP servers…). */
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -159,9 +159,14 @@ export async function listAccounts(agent: AgentId): Promise<Account[]> {
     delete s.pending![agent]
     if (!added.same) { s.active[agent] = added.id; for (const a of list) a.active = a.id === added.id }
     save(s)
+    if (!added.same) accountSwitched(agent)
   }
   return list
 }
+
+/* another account put in use by Mira itself (one just added, the next one at the limit) : the windows are told, so the
+   meters read it and the Claude tabs open continue on it (App.tsx), as when the user chooses one */
+export const accountSwitched = (agent: AgentId): void => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('accounts:switched', agent) }
 
 /* puts an account in use ; false if it is not one of this agent's */
 export function useAccount(agent: AgentId, id: string): boolean {
