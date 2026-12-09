@@ -9,7 +9,7 @@ import { PrimaryButton, SecondaryButton } from './ui'
 type Added = NonNullable<Awaited<ReturnType<typeof window.mira.servers.add>>['server']>
 const field = 'h-9 w-full rounded-sm border border-line-strong bg-transparent px-3 text-body text-text outline-none placeholder:text-text-3 focus:border-text-3'
 
-export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Added) => void }) {
+export function AddServer({ remote, onClose, onAdded }: { remote?: boolean; onClose: () => void; onAdded: (s: Added) => void }) {
   const [help, setHelp] = useState(false)
   const [address, setAddress] = useState('')
   const [password, setPassword] = useState('')
@@ -25,7 +25,7 @@ export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const connect = async () => {
     if (!ready) return
     setError(''); setPubkey(''); setBusy(true)
-    const r = await window.mira.servers.add(address, who ? password : undefined)
+    const r = await window.mira.servers.add(address, who ? password : undefined, remote)
     setBusy(false); setPassword('')
     if (r.server) { onAdded(r.server); return }
     setWho(r.need === 'password' ? r.who ?? '' : '')
@@ -39,7 +39,7 @@ export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: 
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={onClose}>
       <div className="w-[520px] max-w-[94vw] rounded-md border border-line-strong bg-bg shadow-[var(--mira-shadow-float)]" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex h-11 items-center gap-2 border-b border-line px-4">
-          <Cloud size={15} className="text-text-2" /><span className="text-title font-semibold text-text">Add a server</span>
+          <Cloud size={15} className="text-text-2" /><span className="text-title font-semibold text-text">{remote ? 'Add a remote machine' : 'Add a server'}</span>
           <button onClick={onClose} className="ml-auto grid h-7 w-7 place-items-center rounded-xs text-text-3 hover:bg-surface-3 hover:text-text" aria-label="Close"><X size={14} /></button>
         </div>
         <div className="p-4 text-body text-text-2">
@@ -58,9 +58,9 @@ export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: 
               <input autoFocus value={address} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="203.0.113.7" spellCheck={false} aria-label="Server address" className={`mt-3 font-mono ${field}`} />
               {who && (
                 <>
-                  <p className="mt-4"><span className="font-mono text-meta text-text">{who}</span> asks for its password: the one your provider sent you, or the one you chose.</p>
+                  <p className="mt-4"><span className="font-mono text-meta text-text">{who}</span> asks for its password.</p>
                   <input autoFocus type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="Password" aria-label="Server password" className={`mt-3 ${field}`} />
-                  <p className="mt-2 text-meta text-text-3">Used once: Mira adds this computer&#39;s SSH key to the server, so the password is not asked again. Mira does not keep it.</p>
+                  <p className="mt-2 text-meta text-text-3">Used once, never kept.</p>
                 </>
               )}
               {error && <div className="mt-3 text-meta text-bad">{error}</div>}
@@ -74,7 +74,6 @@ export function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: 
                 <PrimaryButton disabled={!ready} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Connect'}</PrimaryButton>
                 <button onClick={() => setHelp(true)} className="ml-auto h-7 rounded-sm px-2 text-meta text-text-3 hover:text-text">I do not have a server yet</button>
               </div>
-              {!who && <p className="mt-3 text-meta text-text-3">Mira signs in as root unless you write another user (<span className="font-mono">ubuntu@203.0.113.7</span>). A port goes after the address (<span className="font-mono">203.0.113.7:2222</span>), and the whole <span className="font-mono">ssh …</span> command your provider shows works too.</p>}
             </>
           )}
         </div>

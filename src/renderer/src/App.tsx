@@ -98,11 +98,12 @@ export function App() {
   useEffect(() => { setParts([]); if (current) void window.mira.map.blocks(current.path).then((l) => setParts(l.map((b) => ({ id: b.id, label: b.label, kind: b.kind })))) }, [current?.id])
   // the pages of the sidebar's top : every project's to-do, the pull requests to review
   const [page, setPage] = useState<'todo' | 'reviews' | 'phone' | null>(null)
-  const [addServer, setAddServer] = useState(false)
+  // false, or where Add a server was opened from : Remote projects (the machine shows there) or the phone (it does not)
+  const [addServer, setAddServer] = useState<false | 'remote' | 'phone'>(false)
   const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
   // Settings › Phone & servers opens these windows too
   useEffect(() => {
-    const add = () => setAddServer(true)
+    const add = () => setAddServer('phone')
     const man = (e: Event) => setManage((e as CustomEvent<{ id: string; name: string }>).detail)
     window.addEventListener('mira-add-server', add); window.addEventListener('mira-manage-server', man)
     return () => { window.removeEventListener('mira-add-server', add); window.removeEventListener('mira-manage-server', man) }
@@ -759,9 +760,8 @@ export function App() {
             </button>
           </div>
           <div className="flex flex-col gap-0.5 px-2">
-            <Row onClick={() => addTerm()} icon={<SquareTerminal size={16} />} title={kbd('New terminal (⌘T)')}>New terminal</Row>
-            <Row onClick={addFolder} icon={<FolderOpen size={16} />}>Open folder</Row>
-            <Row onClick={cloneRepo} icon={<GitBranch size={16} />}>Clone repository</Row>
+            {/* one way in : the home page, where a new project, a folder, a terminal or a clone is chosen */}
+            <Row active={showWelcome && !page} onClick={addProject} icon={<Plus size={16} />} title="New project, open a folder, clone a repository or open a terminal">New</Row>
           </div>
           {/* the work of every project : tasks to do, pull requests to review (one list with the actions above) */}
           <div className="mt-0.5 flex flex-col gap-0.5 px-2">
@@ -773,7 +773,7 @@ export function App() {
           {/* servers you rent (VPS) : like folders, with their projects and the tabs open on them */}
           <SideServers tabs={tabs.filter((t): t is TermTab & { remote: NonNullable<TermTab['remote']> } => !!t.remote)} active={current ? -1 : active}
             onOpen={(s, path, agent) => void openOnServer(s, path, agent)} onTab={goServerTab} onClose={(k) => void closeTab(k)}
-            onAdd={() => setAddServer(true)} onManage={setManage} />
+            onAdd={() => setAddServer('remote')} onManage={setManage} />
           <div className="group mt-4 flex h-8 items-center gap-1 pr-2 pl-[17px]">
             {/* the section's title : same type as the rows, white, a small filled arrow after it */}
             <button onClick={() => setFold((f) => !f)} className="flex items-center gap-2 text-body text-text hover:text-text">
@@ -825,9 +825,7 @@ export function App() {
             <div className="drag h-10 w-full shrink-0" />
             <div className="flex flex-col items-center gap-1 pt-1">
               <RailButton title={kbd('Search (⌘K)')} onClick={() => setPalette(true)}><Search size={16} /></RailButton>
-              <RailButton title={kbd('New terminal (⌘T)')} onClick={() => addTerm()}><SquareTerminal size={16} /></RailButton>
-              <RailButton title="Open folder" onClick={addFolder}><FolderOpen size={16} /></RailButton>
-              <RailButton title="Clone repository" onClick={cloneRepo}><GitBranch size={16} /></RailButton>
+              <RailButton title="New" active={showWelcome && !page} onClick={addProject}><Plus size={16} /></RailButton>
               <div className="my-1 h-px w-6 bg-line" />
               <RailButton title={`Tasks${todoTotal ? ` (${todoTotal})` : ''}`} active={page === 'todo'} onClick={() => showTodo()}><ListTodo size={16} /></RailButton>
               <RailButton title={`Reviews${prTotal ? ` (${prTotal})` : ''}`} active={page === 'reviews'} onClick={() => setPage('reviews')}><GitPullRequest size={16} /></RailButton>
@@ -935,7 +933,7 @@ export function App() {
           {page === 'reviews' && <ReviewsPage projects={projects} reviews={reviewsBy} loading={reviewsLoading} onRefresh={() => void window.mira.reviews.recheck().then(() => loadReviews(projects))}
             onReview={reviewPull} onRun={(command, title) => addTerm({ title, run: command })} agent={st?.defaultAgent ?? 'claude'} agentName={AGENT_NAME[st?.defaultAgent ?? 'claude'] ?? 'the agent'}
             lead={navOut ? <div className={`nodrag mr-2 flex items-center gap-1 ${lights}`}><Nav side={side && !rail} onSide={() => setSide((v) => !v)} back={canBack} fwd={canFwd} go={go} /></div> : undefined} />}
-          {page === 'phone' && <PhonePage onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }}
+          {page === 'phone' && <PhonePage onAddServer={() => setAddServer('phone')} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }}
             lead={navOut ? <div className={`nodrag mr-2 flex items-center gap-1 ${lights}`}><Nav side={side && !rail} onSide={() => setSide((v) => !v)} back={canBack} fwd={canFwd} go={go} /></div> : undefined} />}
 
           {/* lines between panes : drag to resize */}
@@ -986,7 +984,7 @@ export function App() {
         <span className="ml-auto" />
         {/* no dots : what is on is said in white, what is off stays grey */}
         {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
-        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer(true)} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
+        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer('phone')} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
         {st && st.showTheme !== false && <ThemeSwitch theme={st.theme} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
@@ -1000,7 +998,8 @@ export function App() {
       </footer>
       {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => runOnServer(manage.id, command, title)} />}
       {/* a server just added shows open in the sidebar, with a terminal on it : its own space, outside the local projects */}
-      {addServer && <AddServer onClose={() => setAddServer(false)} onAdded={(s) => { setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); void openOnServer(s) }} />}
+      {/* from Remote projects : it shows there with a terminal on it ; for the phone : its Manage window, to set it up */}
+      {addServer && <AddServer remote={addServer === 'remote'} onClose={() => setAddServer(false)} onAdded={(s) => { const from = addServer; setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); if (from === 'remote') void openOnServer(s); else setManage({ id: s.id, name: s.name }) }} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (

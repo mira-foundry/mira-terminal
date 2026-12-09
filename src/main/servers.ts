@@ -16,7 +16,7 @@ import { isKnown, listProjects } from './projects'
 // models : the local models Ollama holds on it, each one a chat to open ; commands : the user's own (another model, another tool), by name
 // ssh : user@host (or an alias of ~/.ssh/config) ; sshPort when it is not 22 ; key : the private key that opens it, when Mira added one or the user named one
 // pod : a pod rented by the hour (RunPod), by the id it has at its provider : Mira can stop it from the inside, so it is no longer billed
-export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }
+export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; remote?: boolean; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }
 const file = () => join(app.getPath('userData'), 'servers.json')
 const load = (): Server[] => { try { return JSON.parse(readFileSync(file(), 'utf8')) as Server[] } catch { return [] } }
 const save = (l: Server[]) => writeFileSync(file(), JSON.stringify(l, null, 1), { mode: 0o600 })
@@ -160,7 +160,7 @@ export function registerServers(): void {
   /* Add a server : the address is tried at once. A key that already opens it : done. If it asks a password, the answer
      says so and the next call brings it ; it is used once, to add this computer's key. A server seen for the first time
      is trusted as it is (what answering "yes" to ssh does) ; one whose identity changed is refused. */
-  ipcMain.handle('servers:add', async (_e, input: string, password?: string) => {
+  ipcMain.handle('servers:add', async (_e, input: string, password?: string, remote?: boolean) => {
     if (typeof input !== 'string' || input.length > 600) return { error: BAD_ADDRESS }
     const p = parseTarget(input)
     if ('error' in p) return { error: p.error }
@@ -183,7 +183,9 @@ export function registerServers(): void {
     const { agents, models, pod } = detect(r.out)
     const same = (x: Server) => x.ssh === t.dest && (x.sshPort ?? 22) === (t.port ?? 22)
     const old = load().find(same)
-    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old?.name ?? p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, models, commands: old?.commands, pod, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true }
+    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old?.name ?? p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, models, commands: old?.commands, pod, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true,
+      // in Remote projects only when added from there (or chosen later) : a server added for the phone stays out of it
+      remote: remote === true || old?.remote === true }
     save([...load().filter((x) => !same(x)), server])
     return { server: shown(server) }
   })
@@ -259,6 +261,8 @@ export function registerServers(): void {
     if (await gone()) return { ok: true }
     return { error: `The pod did not stop. It says: ${r.out.trim().split('\n').filter((l) => l.trim()).pop()?.slice(0, 200) || 'nothing'}` }
   })
+  // shown in the sidebar's Remote projects, or not : the user's choice for each server
+  ipcMain.handle('servers:setRemote', (_e, id: string, on: boolean) => { save(load().map((x) => (x.id === id ? { ...x, remote: on === true } : x))); return true })
   ipcMain.handle('servers:remove', (_e, id: string) => { save(load().filter((s) => s.id !== id)); return true })
   // the git projects in the server's home folder and in /workspace, the volume a pod keeps (two levels down), for the sidebar : their full paths
   ipcMain.handle('servers:projects', async (_e, id: string) => {

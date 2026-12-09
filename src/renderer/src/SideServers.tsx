@@ -41,7 +41,9 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
   onTab: (key: number) => void; onClose: (key: number) => void
   onAdd: () => void; onManage: (s: { id: string; name: string }) => void
 }) {
-  const { servers, state, reload } = useServers(false)
+  const { servers: all, state, reload } = useServers(false)
+  // only the machines the user put in Remote projects (a server added for the phone stays out), and any with a tab open
+  const servers = all.filter((s) => s.remote || tabs.some((t) => t.remote.server === s.id))
   // which servers are open, kept between launches
   const [open, setOpen] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(OPEN) ?? '[]')) } catch { return new Set() } })
   useEffect(() => { try { localStorage.setItem(OPEN, JSON.stringify([...open])) } catch { /* private mode */ } }, [open])
@@ -211,6 +213,7 @@ export function SideServers({ tabs, active, onOpen, onTab, onClose, onAdd, onMan
                   </div>
                 : <button onClick={() => { setCommand(null); setNaming({ name: '' }) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><FolderGit2 size={14} />New project…</button>}
               <button onClick={() => { read(menu.s.id); reload(); setOpen((o) => new Set(o).add(menu.s.id)); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Refresh</button>
+              <button onClick={() => { void window.mira.servers.setRemote(menu.s.id, false).then(reload); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text">Remove from Remote projects</button>
               <button onClick={() => { onManage({ id: menu.s.id, name: menu.s.name }); setMenu(null) }} className="flex h-8 w-full items-center gap-2 rounded-sm px-2.5 text-left text-text-2 hover:bg-surface-1 hover:text-text"><Settings2 size={14} />Manage</button>
               {menuServer?.pod && (stop
                 ? <div className="px-2.5 py-1.5">
