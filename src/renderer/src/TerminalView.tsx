@@ -139,13 +139,26 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     window.addEventListener('mira-theme', re)
     return () => window.removeEventListener('mira-theme', re)
   }, [])
+  /* this terminal's own text size, on top of the one in Settings : ⌘+ and ⌘- (Ctrl elsewhere) in it, ⌘0 back to the
+     setting. The rest of the window keeps its size */
+  const zoom = useRef(0)
+  // when the mouse was last let go in this tab : a server's tmux copies a selection to the clipboard just then (OSC 52)
+  const mouseUp = useRef(0)
+  const sized = (base: number) => Math.min(40, Math.max(7, base + zoom.current))
+  const setZoom = (z: number) => {
+    const t = api.current?.term
+    zoom.current = Math.min(20, Math.max(-8, z))
+    if (!t) return
+    t.options.fontSize = sized(settingsNow()?.fontSize ?? 13)
+    api.current?.fit.fit()
+  }
   // hide the mouse while typing, back as soon as it moves
   const [typing, setTyping] = useState(false)
   // settings change : open terminals follow at once
   useEffect(() => {
     const t = api.current?.term
     if (!t || !st) return
-    t.options.fontSize = st.fontSize; t.options.lineHeight = st.lineHeight; t.options.cursorStyle = st.cursorStyle
+    t.options.fontSize = sized(st.fontSize); t.options.lineHeight = st.lineHeight; t.options.cursorStyle = st.cursorStyle
     t.options.cursorBlink = st.cursorBlink; t.options.scrollback = st.scrollback; t.options.macOptionIsMeta = st.optionAsMeta
     t.options.fontFamily = fontOf(st.fontFamily); t.options.letterSpacing = st.letterSpacing; t.options.minimumContrastRatio = st.minContrast
     t.options.scrollSensitivity = st.scrollSpeed; t.options.scrollOnUserInput = st.scrollOnInput
@@ -165,10 +178,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     /* On a server the session lives in tmux, which takes the mouse : a drag selects there (through what scrolled away
        too) and, on release, tmux sends the text for the clipboard (OSC 52). Only for those tabs, and only to write :
        a program never reads the clipboard this way */
+    // taken only just after the user let go of the mouse in this tab : a program printing it (a file, a page, a model's
+    // answer) cannot fill the clipboard behind the user's back. Text only, without control characters, 1 MB at most
     if (remote) term.parser.registerOscHandler(52, (data) => {
       const b64 = data.slice(data.indexOf(';') + 1)
-      if (!b64 || b64 === '?' || b64.length > 4_000_000) return true
-      try { void navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))) } catch { /* not base64 : nothing copied */ }
+      if (!b64 || b64 === '?' || b64.length > 1_400_000 || Date.now() - mouseUp.current > 1500) return true
+      // eslint-disable-next-line no-control-regex
+      try { void navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')) } catch { /* not base64 : nothing copied */ }
       return true
     })
     term.loadAddon(fit)
@@ -190,6 +206,12 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     // drawn by the graphics card ; if it is lost or refused, the plain drawing comes back by itself
     try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl) } catch { /* no WebGL : plain drawing */ }
     term.attachCustomKeyEventHandler((ev) => {
+      // ⌘+ ⌘- ⌘0 (Ctrl elsewhere) : this terminal's text only, not the whole window
+      if ((isMac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey) && !ev.altKey && ['Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(ev.code)) {
+        ev.preventDefault()
+        if (ev.type === 'keydown') setZoom(/0$/.test(ev.code) ? 0 : zoom.current + (/Equal|Add/.test(ev.code) ? 1 : -1))
+        return false
+      }
       // the keys of any text field : a new line with Shift+Enter, ⌘← ⌘→ ⌘⌫ ⌥⌫ on macOS (see editKey)
       const seq = editKey(ev, !!settingsNow()?.optionAsMeta)
       if (seq !== null) { ev.preventDefault(); if (ev.type === 'keydown') term.input(seq); return false }
@@ -226,13 +248,20 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
       if (!id) return
       // a pasted block of several lines waits for the user's OK (it would run each line as a command).
       // Not when the program asked for bracketed paste (every agent, zsh, fish) : it gets the block as one paste, nothing runs
-      if (settingsNow()?.confirmPaste !== false && !d.startsWith('\x1b[200~') && d.length > 1 && /[\r\n]./.test(d.replace(/[\r\n]+$/, '') + '') && pasting.current) {
+      if (pasting.current) {
+        // no escape inside what is pasted : an ESC[201~ planted in the clipboard would end the paste early and run the rest
+        // eslint-disable-next-line no-control-regex
+        const clean = (x: string) => x.replace(/\x1b/g, '')
+        d = d.startsWith('\x1b[200~') && d.endsWith('\x1b[201~') ? `\x1b[200~${clean(d.slice(6, -6))}\x1b[201~` : clean(d)
+      }
+      if (settingsNow()?.confirmPaste !== false && !d.startsWith('\x1b[200~') && d.length > 1 && (/[\r\n]./.test(d.replace(/[\r\n]+$/, '')) || /[\r\n]$/.test(d)) && pasting.current) {
         pasting.current = false; setAsk(d); return
       }
       pasting.current = false
       window.mira.term.write(id, d)
     })
     el.addEventListener('paste', () => { pasting.current = true }, true)
+    el.addEventListener('mouseup', () => { mouseUp.current = Date.now() }, true)
     // right click pastes, when set (like iTerm and Windows terminals)
     el.addEventListener('contextmenu', (ev) => {
       if (!settingsNow()?.rightClickPaste) return
@@ -244,7 +273,9 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     let raf = 0, missed = 0, retry = 0
     // what agents show while they work : Claude and Codex "esc to interrupt", Gemini "esc to cancel", others "ctrl+c to cancel"
     const BUSY = /esc to (interrupt|cancel)|ctrl\+c to (interrupt|cancel|stop)/i
-    const FOOT = /shift\+tab|for shortcuts|\? for|auto mode|accept edits|plan mode|bypass permissions|\/effort|transcript saving|context left|esc to|ctrl\+|for agents|f2 to view|⚠|·\s+~|tokens|update available/i
+    // the agent's footer, and the list of its background agents it draws there (● main, ○ general-purpose …, ↓ to manage) :
+    // all of it goes under Mira's box, so the mode line is always in the same place
+    const FOOT = /shift\+tab|for shortcuts|\? for|auto mode|accept edits|plan mode|bypass permissions|\/effort|transcript saving|context left|esc to|ctrl\+|for agents|f2 to view|⚠|·\s+~|tokens|update available|background (tasks?|agents?)|to manage|^[●○◯◉]\s+\S/i
     const findInput = () => {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => {

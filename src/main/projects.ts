@@ -72,7 +72,7 @@ const MIME: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/p
 const SKIP = new Set(['node_modules', '.git', 'dist', 'out', '.next', '.nuxt', '.svelte-kit', '.output', 'coverage', 'vendor', 'target', 'Pods', 'venv', '.venv', '__pycache__', '.cache', 'tmp', 'release'])
 // the lower the better : what the file is called, then how deep it is
 const RANK: [RegExp, number][] = [[/^favicon$/, 0], [/^(logo|app-?icon|icon|apple-touch-icon|ic_launcher)$/, 1], [/(^|[-_.])(favicon|logo)([-_.@]|$)/, 2], [/(^|[-_.])(app-?icon|icon)([-_.@]|$)/, 3]]
-function projectIcon(root: string): string {
+export function projectIcon(root: string): string {
   const top = resolve(root)
   const inside = (f: string) => { const r = resolve(f); return r.startsWith(top + sep) ? r : null }
   const read = (f: string | null) => {

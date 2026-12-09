@@ -215,9 +215,9 @@ export function registerServers(): void {
     if (!s) return { error: 'Unknown server' }
     const { archive, script } = await pack()
     const t = of(s), at = s.ssh.lastIndexOf('@'), host = s.ssh.slice(at + 1)
-    const to = `${s.ssh.slice(0, at + 1)}${host.includes(':') ? `[${host}]` : host}:/tmp/`
+    const to = `${s.ssh.slice(0, at + 1)}${host.includes(':') ? `[${host}]` : host}:`
     const scp = [...opts(), ...(t.port ? ['-P', String(t.port)] : []), ...(t.key ? ['-i', t.key] : [])].map(word).join(' ')
-    return { command: `scp ${scp} ${q(archive)} ${q(script)} ${word(to)} && ssh -t ${argsText(t)} ${s.ssh} ${q('rm -f ~/mira-serve/.ready; bash /tmp/mira-install.sh /tmp/mira-serve.tgz && touch ~/mira-serve/.ready')}` }
+    return { command: `scp ${scp} ${q(archive)} ${q(script)} ${word(to)} && ssh -t ${argsText(t)} ${s.ssh} ${q('rm -f ~/mira-serve/.ready; bash ~/mira-install.sh ~/mira-serve.tgz && touch ~/mira-serve/.ready; rm -f ~/mira-install.sh ~/mira-serve.tgz')}` }
   })
   // asked again and again while that tab works : once the mark is there, the server's pairing code, addresses and agents are kept
   ipcMain.handle('servers:connect', async (_e, id: string) => {
@@ -244,7 +244,7 @@ export function registerServers(): void {
     const s = load().find((x) => x.id === id)
     if (!s) return []
     // never a public address : the pairing code would cross the internet unencrypted (Tailscale or a private network only)
-    const near = s.urls.filter((u) => { const h = /^http:\/\/([^:/]+)/.exec(u.url)?.[1] ?? ''; return /^(10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) })
+    const near = s.urls.filter((u) => { const h = /^http:\/\/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):\d+$/.exec(u.url)?.[1] ?? ''; return /^(10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) })
     return Promise.all(near.map(async (u) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.token}`, { margin: 1, width: 360 }) })))
   })
   /* A pod stopped from the inside, with the provider's own tool on it : its processor is no longer billed, what is in
@@ -275,6 +275,8 @@ export function registerServers(): void {
   /* What a local model can do, as Ollama says it : whether it sees images. When it does not, "eyes" names a model of
      the same server that does : Mira has that one read an image, and gives what it read to the first as text */
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/
+  // a file sent to the server : in its user's own folder, ~/.cache/mira-files (0700)
+  const UPLOADED = /^\/[A-Za-z0-9._/-]*\/\.cache\/mira-files\/[A-Za-z0-9._-]+$/
   ipcMain.handle('servers:model', async (_e, id: string, model: string) => {
     const s = load().find((x) => x.id === id)
     if (!s || typeof model !== 'string' || !MODEL.test(model)) return { vision: null, eyes: null }
@@ -293,15 +295,15 @@ export function registerServers(): void {
      once, outside any chat, without the model's thinking */
   ipcMain.handle('servers:describe', async (_e, id: string, model: string, path: string) => {
     const s = load().find((x) => x.id === id)
-    if (!s || typeof model !== 'string' || !MODEL.test(model) || typeof path !== 'string' || !/^\/tmp\/mira-files\/[A-Za-z0-9._-]+$/.test(path)) return { error: 'Unknown server, model or image' }
+    if (!s || typeof model !== 'string' || !MODEL.test(model) || typeof path !== 'string' || !UPLOADED.test(path)) return { error: 'Unknown server, model or image' }
     const ask = `${path} Describe this image for someone who cannot see it. First write out every piece of text in it exactly as it is written, in reading order. Then describe what it shows: the layout, the interface elements, tables, charts, colours, and anything notable. Be complete and factual; do not guess what you cannot see.`
     const r = await sshRun(of(s), `bash -lc ${q(`ollama run ${q(model)} --think=false --hidethinking ${q(ask)} 2>/dev/null || ollama run ${q(model)} ${q(ask)}`)}`, 240000)
     // eslint-disable-next-line no-control-regex
-    const text = r.out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim()
+    const text = r.out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim()
     return r.ok && text ? { text: text.slice(0, 8000) } : { error: 'The model that sees images did not answer' }
   })
   /* A file of this computer sent to the server (a screenshot dropped or pasted in one of its tabs), so that what runs
-     there can read it : a model that sees images, an agent. It goes to /tmp/mira-files ; the answer is its path there */
+     there can read it : a model that sees images, an agent. It goes to ~/.cache/mira-files (this user's only) ; the answer is its path there */
   ipcMain.handle('servers:upload', async (_e, id: string, path: string) => {
     const s = load().find((x) => x.id === id)
     if (!s || typeof path !== 'string') return { error: 'Unknown server' }
@@ -309,16 +311,19 @@ export function registerServers(): void {
     try { const st = statSync(path); if (st.isFile()) size = st.size } catch { /* not there */ }
     if (size < 0) return { error: 'Mira only sends files, not folders' }
     if (size > 100 * 2 ** 20) return { error: 'This file is over 100 MB: too big to send this way' }
-    const to = `/tmp/mira-files/${Date.now().toString(36)}-${basename(path).replace(/[^A-Za-z0-9._-]/g, '-').slice(-80)}`
+    const name = `${Date.now().toString(36)}-${basename(path).replace(/[^A-Za-z0-9._-]/g, '-').slice(-80)}`
     const t = of(s)
-    const ok = await new Promise<boolean>((resolve) => {
-      const c = spawn('ssh', [...args(t), '-o', 'BatchMode=yes', t.dest, `mkdir -p /tmp/mira-files && cat > ${to}`], { stdio: ['pipe', 'ignore', 'ignore'] })
+    // the server says the full path it wrote (its home folder) : models and agents there read it as it is
+    const to = await new Promise<string>((resolve) => {
+      const c = spawn('ssh', [...args(t), '-o', 'BatchMode=yes', t.dest, `umask 077; d="$HOME/.cache/mira-files"; mkdir -p -m 700 "$d" && cat > "$d/${name}" && echo "$d/${name}"`], { stdio: ['pipe', 'pipe', 'ignore'] })
+      let out = ''
+      c.stdout.on('data', (b: Buffer) => { out += String(b) })
       const end = setTimeout(() => c.kill(), 120000)
-      c.on('error', () => resolve(false)); c.on('close', (code) => { clearTimeout(end); resolve(code === 0) })
+      c.on('error', () => resolve('')); c.on('close', (code) => { clearTimeout(end); const p = out.trim().split('\n').pop() ?? ''; resolve(code === 0 && UPLOADED.test(p) ? p : '') })
       c.stdin.on('error', () => { /* the connection closed first : the exit code says it */ })
       createReadStream(path).on('error', () => c.kill()).pipe(c.stdin)
     })
-    return ok ? { path: to } : { error: 'Mira could not send this file to the server' }
+    return to ? { path: to } : { error: 'Mira could not send this file to the server' }
   })
   /* a new project on the server : a folder in /workspace when the server has one (on a pod, the only place kept when it
      stops), else in ~/projects ; with git so it shows among the server's projects */
@@ -355,7 +360,7 @@ export function registerServers(): void {
     const dir = path ? q(path) : '~'
     const shell = `MIRA_CD="$PWD" PROMPT_COMMAND='[ -n "$MIRA_CD" ] && { cd "$MIRA_CD" 2>/dev/null; unset MIRA_CD; }' exec "\${SHELL:-/bin/sh}"`
     const then = `cd ${dir} 2>/dev/null; ${run ? `${run}; ` : ''}${shell}`
-    const inner = `cd ${dir} 2>/dev/null || cd ~; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} -c "$PWD" ${q(then)} \\; set-option status off \\; set-option mouse on \\; set-option -s set-clipboard on; else ${run ? `${run}; ` : ''}${shell}; fi`
+    const inner = `cd ${dir} 2>/dev/null || cd ~; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} -c "$PWD" ${q(then)} \\; set-option status off \\; set-option mouse on \\; set-option -s set-clipboard external; else ${run ? `${run}; ` : ''}${shell}; fi`
     return `ssh -t ${argsText(of(s))} ${s.ssh} ${q(`bash -lc ${q(inner)}`)}`
   })
   // a terminal on the server (to sign in to an agent, or look around), as a command for a tab

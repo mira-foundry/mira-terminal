@@ -43,6 +43,10 @@ svg { width: calc(var(--gap) * 2.5); height: calc(var(--gap) * 2.5); fill: none;
 .head { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: calc(var(--gap) * .5) var(--gap); border-radius: var(--mira-radius); }
 .head:active { background: var(--mira-surface-2); }
 .head .title { max-width: 100%; }
+/* a project's own icon : before its name in the header and on the welcome cards */
+img.pic { width: calc(var(--gap) * 2.25); height: calc(var(--gap) * 2.25); border-radius: calc(var(--mira-radius) * .5); object-fit: contain; flex: none; }
+.title img.pic { display: inline-block; vertical-align: -.2em; margin-right: calc(var(--gap) * .5); }
+.ic img { object-fit: contain; border-radius: calc(var(--mira-radius) * .4); }
 .body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 
 /* nothing open */

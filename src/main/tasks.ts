@@ -3,7 +3,8 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join, sep } from 'node:path'
-import { isKnown } from './projects'
+import { execFileSync } from 'node:child_process'
+import { isGit, isKnown } from './projects'
 import { eventsDir } from './agentevents'
 import { agentTerminals } from './terminals'
 import { copiesHome } from './copies'
@@ -72,8 +73,8 @@ function withLock<T>(root: string, fn: () => T): T {
 /* the history of every task : one line per change, by the user here or by an agent through its tools */
 type Entry = { at: string; who: string; id: string; what: string; title?: string }
 const logFile = (root: string) => join(root, '.miraterminal', 'activity.log')
-function logChange(root: string, id: string, what: string, title: string): void {
-  try { if (noLinks(root, logFile(root))) appendFileSync(logFile(root), JSON.stringify({ at: new Date().toISOString(), who: 'you', id, what, title }) + '\n') } catch { /* the history misses a line, the board does not */ }
+function logChange(root: string, id: string, what: string, title: string, who = 'you'): void {
+  try { if (noLinks(root, logFile(root))) appendFileSync(logFile(root), JSON.stringify({ at: new Date().toISOString(), who, id, what, title }) + '\n') } catch { /* the history misses a line, the board does not */ }
 }
 function historyOf(root: string, id: string): Entry[] {
   try { return readFileSync(logFile(root), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) as Entry } catch { return null } }).filter((e): e is Entry => !!e && e.id === id).slice(-200) } catch { return [] }
@@ -157,6 +158,7 @@ export function boardRules(root: string): string {
     `Statuses, in order: backlog, todo, progress, review, done (or canceled). When you start a task, set it to "progress". When it is built, set "review" and say in its description what the user should test.`,
     `Before you start, look for a task that matches the request and work on that one rather than adding a new one.`,
     `Set "done" when the user approves it: they say it works, or they approve the push or release that ships it; then set every task that push or release ships to "done", with a note naming the version or commit. Never commit or push only to finish a task.`,
+    `Mira moves a task from review to done by itself once a commit made after it went to review is on the remote's main branch, and takes done tasks off the board a day later.`,
     `When you notice work worth tracking (something left unfinished, not committed, a follow-up, a bug you saw), add a task and tell the user in one line.`,
     `Edit the file as JSON and keep its shape: {"version":1,"prefix":"${f.prefix}","next":N,"tasks":[...]}. A new task takes the id "${f.prefix}-N" and next becomes N+1.`,
     `Each task: id, title, description, status, priority (0 none, 1 urgent to 4 low), labels, part, parent, branch, agent, order, createdAt, updatedAt (milliseconds since 1970). Titles and descriptions in the user's language.`
@@ -184,11 +186,55 @@ function follow(root: string): void {
   } catch { /* no watching : the list still works, refreshed by hand */ }
 }
 
+/* The board keeps itself tidy :
+   - a task in review is done once its work reached the main branch : a commit on the remote's main branch (as this
+     computer last pushed or fetched it, no network here) made after the task went to review. Pushing is the user's OK.
+   - a done task leaves the board a day after it was done (its history stays in activity.log). */
+const DAY = 24 * 3600_000
+const tidied = new Map<string, number>()
+// the last commit on the remote's main branch : its short id and when it was made (ms), or null
+function pushedMain(root: string): { sha: string; at: number } | null {
+  if (!isGit(root)) return null
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-C', root, ...a], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  for (const ref of [(() => { try { return git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD') } catch { return '' } })(), 'origin/main', 'origin/master']) {
+    if (!ref) continue
+    try { const [sha, ct] = git('log', '-1', '--format=%h %ct', ref, '--').split(' '); if (sha && Number(ct)) return { sha, at: Number(ct) * 1000 } } catch { /* no such branch */ }
+  }
+  return null
+}
+function tidy(root: string): void {
+  if (Date.now() - (tidied.get(root) ?? 0) < 30_000) return
+  tidied.set(root, Date.now())
+  try {
+    const f0 = read(root), now = Date.now()
+    const review = f0.tasks.filter((t) => t.status === 'review')
+    const main = review.length ? pushedMain(root) : null
+    const ships = (t: Task) => t.status === 'review' && !!main && main.at > t.updatedAt
+    const stale = (t: Task) => t.status === 'done' && now - t.updatedAt > DAY
+    if (!f0.tasks.some((t) => ships(t) || stale(t))) return
+    const changes = withLock(root, () => {
+      const f = read(root), out: { id: string; what: string; title: string }[] = []
+      const gone = new Set(f.tasks.filter(stale).map((t) => t.id))
+      f.tasks = f.tasks.filter((t) => !gone.has(t.id)).map((t) => {
+        if (gone.has(t.parent)) t = { ...t, parent: '' }
+        if (!ships(t) || !main) return t
+        out.push({ id: t.id, what: `moved from review to done: pushed to the main branch (${main.sha})`, title: t.title })
+        return { ...t, status: 'done' as Status, description: `${t.description.trimEnd()}\n\nShipped: pushed to the main branch in ${main.sha}.`.trimStart(), updatedAt: now }
+      })
+      for (const t of f0.tasks) if (gone.has(t.id)) out.push({ id: t.id, what: 'removed from the board, a day after it was done', title: t.title })
+      write(root, f)
+      return out
+    })
+    for (const c of changes) logChange(root, c.id, c.what, c.title, 'Mira')
+  } catch { /* the board stays as it is ; tried again later */ }
+}
+
 export function registerTasks(): void {
   const guard = (root: unknown): root is string => typeof root === 'string' && isKnown(root)
   ipcMain.handle('tasks:list', (_e, root: string) => {
     if (!guard(root)) return null
     follow(root)
+    tidy(root)
     const f = read(root)
     return { prefix: f.prefix, tasks: f.tasks, exists: existsSync(file(root)) }
   })

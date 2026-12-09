@@ -273,8 +273,10 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   )
 
   // Claude (and the others) : Claude's box, with the project, the model, its effort and the mode under it
+  // the same margin under the box as on its sides, unless the line under it (the model, the mode) takes that place
+  const under = !!status.model || (!!showFooter && !!view?.footer.length)
   return (
-    <div className="shrink-0 px-3 pt-2 pb-1.5" {...drop}>
+    <div className={`shrink-0 px-3 pt-2 ${under ? 'pb-1.5' : 'pb-3'}`} {...drop}>
       <div className={`rounded-xl border bg-surface-2 p-1.5 ${over || focused ? 'border-line-strong' : 'border-line'}`}>
         <div className="flex min-h-[40px] px-2 pt-1">{text}</div>
         <div className="flex items-center gap-1 pt-1">
@@ -283,7 +285,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
           {raw}{mic}{send}
         </div>
       </div>
-      {(status.model || (showFooter && !!view?.footer.length)) && (
+      {under && (
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">{showFooter && !!view?.footer.length && <Footer lines={view.footer} />}</div>
           {agent === 'claude' && model && <div className="shrink-0 pt-0.5 pr-1">{model}</div>}

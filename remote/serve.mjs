@@ -155,7 +155,8 @@ const adapter = {
 try {
   const r = await startRemote({ adapter, port, host, token: conf.token })
   console.log(`Mira is serving ${hostname()} on port ${r.port}. Projects: ${projects().map((p) => p.name).join(', ')}`)
-  await printQr()
+  // as a service its output goes to a log or the journal, which others may read : the code only on a terminal
+  if (process.stdout.isTTY) await printQr(); else console.log(`Listening on port ${port}. Pair a phone from Mira, or with: node serve.mjs pair`)
 } catch (e) {
   console.error(e?.code === 'EADDRINUSE' ? `Port ${port} is taken: start with --port <another>` : String(e?.message ?? e)); process.exit(1)
 }

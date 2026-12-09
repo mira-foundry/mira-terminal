@@ -12,7 +12,7 @@ import { listTasks, moveTask } from '../../remote/tasks.mjs'
 import { readChat, CHAT_AGENTS } from '../../remote/transcripts.mjs'
 import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
-import { listProjects, loadFolders } from './projects'
+import { listProjects, loadFolders, projectIcon } from './projects'
 import { AGENTS } from './agents'
 import { copiesHome } from './copies'
 import { allTerminals, listenTerminals, refitTerminal, resizeTerminal, terminalOutput, terminalSize, writeTerminal } from './terminals'
@@ -33,7 +33,16 @@ const inProject = (cwd: string, path: string) => cwd === path || cwd.startsWith(
 const projectOf = (cwd: string) => listProjects().find((p) => inProject(cwd, p.path))
 const labelOf = (agent?: string) => AGENTS.find((a) => a.id === agent)?.label ?? 'Terminal'
 
+// each project's own icon, looked for once in a while (it walks the folder)
+const icons = new Map<string, { at: number; icon: string }>()
+
 const adapter = {
+  icon: (path: string) => {
+    if (!listProjects().some((p) => p.path === path)) return ''
+    const c = icons.get(path)
+    if (c && Date.now() - c.at < 10 * 60_000) return c.icon
+    const icon = projectIcon(path); icons.set(path, { at: Date.now(), icon }); return icon
+  },
   name: () => hostname().replace(/\.local$/, ''),
   // with the sidebar folder each one is filed in, so the phone sorts them the same way
   projects: () => { const f = new Map(loadFolders().map((x, i) => [x.id, { name: x.name, at: i }])); return listProjects().map((p) => ({ name: p.name, path: p.path, folder: p.folder ? f.get(p.folder)?.name : undefined, folderAt: p.folder ? f.get(p.folder)?.at : undefined })) },

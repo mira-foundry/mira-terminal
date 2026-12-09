@@ -1,28 +1,27 @@
-/* The Phone page, in the sidebar under Reviews : three steps on the left (turn it on, scan a code, add it to the Home
-   Screen), then what keeps it reachable (a server, this computer awake) ; on the right, the phone app itself, live, in a
+/* The Phone page, in the sidebar under Reviews : three parts on the left, each ticked once set up (the phone and its
+   code, this computer's terminals kept awake, a server for when it is closed) ; on the right, the phone app itself, live, in a
    phone. The same settings are in Settings › Phone & servers. */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, Cloud, Coffee, Smartphone } from 'lucide-react'
+import { Cloud, Coffee, Smartphone } from 'lucide-react'
 import { SecondaryButton } from './ui'
 import { useSettings } from './settings'
 import { COMPUTER, QrCodes, ServerRow, Switch, useServers } from './WhereAgentsRun'
 
 type Info = Awaited<ReturnType<typeof window.mira.remote.info>>
 
-/* one step : its mark (a tick once done, else its number), its words, what to do */
-function Step({ n, done, title, hint, right, children }: { n: number; done: boolean; title: string; hint?: string; right?: ReactNode; children?: ReactNode }) {
+// a green dot in a card's row when what it sets is on (the phone access, keeping awake), as each server has its own
+const Lit = ({ on }: { on: boolean }) => (on ? <i className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" /> : null)
+
+/* one part of the page, all three alike : its title, then its card */
+function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-line px-4">
-      <div className="flex min-h-12 items-center gap-3 py-2.5">
-        <span className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full text-meta ${done ? 'bg-ok text-accent-text' : 'border border-line-strong text-text-3'}`}>{done ? <Check size={12} strokeWidth={3} /> : n}</span>
-        <div className="min-w-0 flex-1">
-          <div className="text-body text-text">{title}</div>
-          {hint && <div className="text-meta text-text-3">{hint}</div>}
-        </div>
-        {right}
+    <section>
+      <div className="flex items-center gap-2.5">
+        <span className="text-body font-medium text-text">{title}</span>
+        {hint && <span className="truncate text-meta text-text-3">{hint}</span>}
       </div>
-      {children}
-    </div>
+      <div className="mt-2 rounded-lg border border-line px-4">{children}</div>
+    </section>
   )
 }
 
@@ -85,10 +84,14 @@ export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; o
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-h-full items-start gap-10 px-8 pt-7 pb-16">
-          <div className="flex min-w-0 max-w-xl flex-1 flex-col gap-3">
-            <Step n={1} done={on} title="Turn on phone access" right={<Switch on={on} set={(v) => set({ phoneAccess: v })} label="Phone access" />} />
-            <Step n={2} done={on && real > 0} title="Scan a code with your phone" hint={on ? undefined : 'The codes show once it is on.'}
-              right={on ? <SecondaryButton size="sm" onClick={() => void window.mira.remote.reset()}>New code</SecondaryButton> : undefined}>
+          <div className="flex min-w-0 max-w-xl flex-1 flex-col gap-6">
+            {/* 1. the phone : the switch and the code to scan */}
+            <Part title="Your phone" hint={on ? (real ? `${real} connected` : 'Scan a code, then Add to Home Screen') : undefined}>
+              <div className="flex min-h-12 items-center gap-3 py-2.5">
+                <Lit on={on} />
+                <div className="min-w-0 flex-1 text-body text-text">Use Mira from your phone</div>
+                <Switch on={on} set={(v) => set({ phoneAccess: v })} label="Phone access" />
+              </div>
               {on && (
                 <div className="border-t border-line py-4">
                   {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
@@ -96,38 +99,39 @@ export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; o
                   <QrCodes urls={info?.urls ?? []} />
                 </div>
               )}
-            </Step>
-            <Step n={3} done={on && real > 0} title="Add to Home Screen" hint="Mira opens like an app." />
-
-            <div className="mira-label mt-5 text-text-3">Next</div>
-            {/* the server : the most useful piece, so the agents keep working with this computer closed */}
-            <div className="rounded-lg border border-line-strong bg-surface-1 px-4">
-              <div className="flex items-center gap-3 py-4">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-surface-2 text-text"><Cloud size={20} /></span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-body font-medium text-text">Keep working with this {COMPUTER} closed</div>
-                  <div className="text-meta text-text-3">A server runs your agents day and night.</div>
+              {on && (
+                <div className="flex min-h-12 items-center gap-3 border-t border-line py-2.5">
+                  <div className="min-w-0 flex-1 text-body text-text">New pairing code</div>
+                  <SecondaryButton size="sm" onClick={() => void window.mira.remote.reset()}>Reset</SecondaryButton>
                 </div>
-                <SecondaryButton onClick={onAddServer}>Add a server</SecondaryButton>
-              </div>
-              {servers.length > 0 && <div className="-mx-2 border-t border-line py-2">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => onManage({ id: x.id, name: x.name })} />)}</div>}
-            </div>
-            <div className="rounded-lg border border-line px-4">
+              )}
+            </Part>
+
+            {/* 2. this computer's terminals : reached from the phone while it is awake */}
+            <Part title={`This ${COMPUTER}'s terminals`} hint="Reached from your phone while it is awake">
               <div className="flex min-h-12 items-center gap-3 py-2.5">
                 <Coffee size={16} className="shrink-0 text-text-3" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-body text-text">Keep this {COMPUTER} awake</div>
-                  <div className="text-meta text-text-3">Your phone reaches it only while it is awake.</div>
-                </div>
+                <Lit on={awake !== 'off'} />
+                <div className="min-w-0 flex-1 text-body text-text">Keep awake</div>
                 <span className="flex rounded-sm border border-line p-0.5">
                   {([['off', 'Never'], ['agents', 'With agents'], ['always', 'Always']] as const).map(([v, t]) => (
                     <button key={v} onClick={() => set({ keepAwake: v })} className={`h-6 rounded-xs px-2 text-meta ${awake === v ? 'bg-surface-2 text-text' : 'text-text-3 hover:text-text'}`}>{t}</button>
                   ))}
                 </span>
               </div>
-            </div>
+            </Part>
+
+            {/* 3. a server : the agents keep working with this computer closed */}
+            <Part title="A server" hint={`Your agents keep working with this ${COMPUTER} closed`}>
+              <div className="flex min-h-12 items-center gap-3 py-2.5">
+                <Cloud size={16} className="shrink-0 text-text-3" />
+                <div className="min-w-0 flex-1 text-body text-text">{servers.length ? `${servers.length} server${servers.length === 1 ? '' : 's'}` : 'Day and night, on a server you rent'}</div>
+                <SecondaryButton onClick={onAddServer}>Add a server</SecondaryButton>
+              </div>
+              {servers.length > 0 && <div className="-mx-2 border-t border-line py-2">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => onManage({ id: x.id, name: x.name })} />)}</div>}
+            </Part>
           </div>
-          {/* the phone, centred across and down beside the steps ; how many phones are connected, under it on the left */}
+          {/* the phone, centred across and down beside the parts ; how many phones are connected, under it on the left */}
           <div className="sticky top-0 hidden min-h-[calc(100vh-7rem)] min-w-[320px] flex-1 items-center justify-center self-stretch lg:flex">
             <div className="flex flex-col gap-3">
               <PhoneFrame src={src} onTurnOn={() => set({ phoneAccess: true })} />

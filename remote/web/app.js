@@ -31,6 +31,16 @@
   const session = () => state.sessions.find((x) => x.id === current)
   // a session's project : the one Mira names (an agent in its own copy works out of the project's folder), else by its folder
   const projectFor = (s) => (s.project && state.projects.find((p) => p.path === s.project)) || projectOf(s.cwd)
+  // each project's own icon (its favicon or logo), asked once ; the views draw again when it comes
+  const icons = {}
+  const pic = (path, cls = '') => {
+    if (!path) return ''
+    if (!(path in icons)) {
+      icons[path] = ''
+      api(`/api/icon?path=${encodeURIComponent(path)}`).then((r) => { if (/^data:image\/(png|svg\+xml|x-icon|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(r.icon || '')) { icons[path] = r.icon; drawSide(); drawHead(); if (!session()) drawMain() } }).catch(() => {})
+    }
+    return icons[path] ? `<img class="${cls}" src="${icons[path]}" alt="">` : ''
+  }
   const projectOf = (cwd) => state.projects.filter((p) => cwd === p.path || cwd.startsWith(p.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]
   const viewOf = (s) => (s && s.chat ? views[s.id] || 'chat' : 'term')
   const busy = (id) => working.has(id)
@@ -63,7 +73,7 @@
       return `${head}
       <div class="sp ${g.folder ? 'filed' : ''}">
         <div class="prow ${g.path === here ? 'here' : ''}">
-          <button class="pname" data-fold="${esc(g.path)}"><span class="ic">${ICON.folder}</span><span class="nm">${esc(g.name)}</span>${g.sessions.length ? `<span class="caret2 ${closed ? 'shut' : ''}">${ICON.tri}</span>` : ''}</button>
+          <button class="pname" data-fold="${esc(g.path)}"><span class="ic">${pic(g.path) || ICON.folder}</span><span class="nm">${esc(g.name)}</span>${g.sessions.length ? `<span class="caret2 ${closed ? 'shut' : ''}">${ICON.tri}</span>` : ''}</button>
           <button class="add" data-new="${esc(g.path)}" data-name="${esc(g.name)}" aria-label="New in ${esc(g.name)}">${ICON.plus}</button>
         </div>
         ${closed || !g.sessions.length ? '' : `<div class="tree">${g.sessions.map((s, i) => `
@@ -145,7 +155,7 @@
   function drawHead() {
     const s = session()
     const p = s && projectFor(s)
-    $('title').textContent = s ? (p ? p.name : base(s.cwd)) : state.name
+    $('title').innerHTML = s ? `${p ? pic(p.path, 'pic') : ''}${esc(p ? p.name : base(s.cwd))}` : esc(state.name)
     $('sub').innerHTML = s ? `<span class="dot ${busy(s.id) ? 'busy' : ''}"></span>${esc(AGENT[s.agent] || 'Terminal')} · ${busy(s.id) ? 'Working…' : 'Waiting for you'}` : ''
     $('view').hidden = !s || !s.chat
     $('view').innerHTML = viewOf(s) === 'chat'
@@ -164,7 +174,7 @@
     if (!s) {
       $('chat').hidden = true; $('screen').hidden = true
       $('welcome-sub').textContent = state.sessions.length ? `${state.sessions.length} agent${state.sessions.length === 1 ? '' : 's'} open on ${state.name}. Open one from the menu, or start one here.` : `Start an agent on ${state.name}, in one of your projects.`
-      $('welcome-list').innerHTML = state.projects.slice(0, 8).map((p) => `<button class="card" data-path="${esc(p.path)}" data-name="${esc(p.name)}"><span class="grow">${esc(p.name)}</span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`).join('')
+      $('welcome-list').innerHTML = state.projects.slice(0, 8).map((p) => `<button class="card" data-path="${esc(p.path)}" data-name="${esc(p.name)}">${pic(p.path, 'pic')}<span class="grow">${esc(p.name)}</span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`).join('')
       return
     }
     const v = viewOf(s)

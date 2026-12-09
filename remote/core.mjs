@@ -17,6 +17,7 @@
      create({ project, agent })     a new session ; resolves to its id
      onData(cb(id, data)) / onExit(cb(id)) / onSessions(cb())   events ; each returns a function that stops listening
      tasks(project) / moveTask(project, id, status)              the project's task board (optional)
+     icon(path)                     the project's own icon as a data: URL, or '' (optional)
    Every request carries the pairing token ; without it the server answers nothing but the page itself. */
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -110,6 +111,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
         const v = `${data.length}:${h}:${size?.cols ?? 0}x${size?.rows ?? 0}`
         return json(res, 200, v === url.searchParams.get('v') ? { v, same: true } : { v, cols: size?.cols ?? 100, rows: size?.rows ?? 32, data })
       }
+      if (req.method === 'GET' && path === '/api/icon') return json(res, 200, { icon: adapter.icon ? String(adapter.icon(url.searchParams.get('path') ?? '') || '') : '' })
       if (req.method === 'GET' && path === '/api/tasks' && adapter.tasks) return json(res, 200, { tasks: adapter.tasks(url.searchParams.get('project') ?? '') })
       if (req.method === 'POST' && path === '/api/tasks/move' && adapter.moveTask) { const b = await readBody(req); return json(res, 200, { ok: adapter.moveTask(String(b.project), String(b.id), String(b.status)) }) }
       json(res, 404, { error: 'Not found' })
