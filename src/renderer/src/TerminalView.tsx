@@ -288,7 +288,8 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         // each row is read once per frame : the checks below look at the same rows many times
         const seen = new Map<number, string>()
         const line = (r: number) => { let t = seen.get(r); if (t === undefined) { t = L(r)?.translateToString(true) ?? ''; seen.set(r, t) } return t }
-        const rule = (r: number) => r >= 0 && /^\s*[─━]{8,}\s*$/.test(line(r))
+        // a rule of Claude's input box ; its top one carries the conversation's name at its end when it has one ("──── name ─")
+        const rule = (r: number) => r >= 0 && /^\s*[─━]{8,}(?:\s\S.{0,78}\s[─━]+)?\s*$/.test(line(r))
         // a menu of the agent ("❯ 2. No" among "  1. Yes" and "  3. …") is left alone ; a message that starts with "1." is typed text
         const option = (r: number) => r >= 0 && /^\s+\d+\.\s/.test(line(r))
         const menu = (r: number, mark: string) => new RegExp(`^${mark}\\s*\\d+\\.\\s`).test(line(r).trimStart()) && (option(r - 1) || option(r + 1))

@@ -4,7 +4,8 @@ import { ArrowRight, RefreshCw, FilePlus, Map as MapIcon, Plus, SquareTerminal }
 import { Label, ICON } from './ui'
 import geminiPng from './assets/agents/gemini.png'
 import cursorPng from './assets/agents/cursor.png'
-import type { AgentInfo, AgentUsage } from '../../preload'
+import antigravitySvg from './assets/agents/antigravity.svg'
+import type { Account, AgentInfo, AgentUsage, UsageWindow } from '../../preload'
 import { useSettings } from './settings'
 import { kbd } from './platform'
 
@@ -20,13 +21,17 @@ export function AgentIcon({ id, size = ICON }: { id: string; size?: number }) {
   if (id === 'codex') return <svg viewBox="0 0 24 24" style={s} fill="var(--mira-text)" fillRule="evenodd"><path d={OPENAI} /></svg>
   if (id === 'gemini') return <img src={geminiPng} alt="" style={s} />
   if (id === 'cursor') return <img src={cursorPng} alt="" style={s} />
+  if (id === 'antigravity') return <img src={antigravitySvg} alt="" style={s} />
   if (id === 'copilot') return <svg viewBox="0 0 16 16" style={s} fill="var(--mira-text)">{COPILOT.map((d) => <path key={d.slice(0, 12)} d={d} />)}</svg>
   if (id === 'grok') return <svg viewBox="0 0 24 24" style={s} fill="var(--mira-text)" fillRule="evenodd"><path d={GROK} /></svg>
   return <SquareTerminal size={size} />
 }
 
 let agentsCache: Promise<AgentInfo[]> | null = null
-export const listAgents = () => (agentsCache ??= window.mira.agents.list())
+const everyAgent = () => (agentsCache ??= window.mira.agents.list())
+// an agent retired on this computer (Gemini CLI with a personal Google account) is offered in no menu ; Settings still lists it, to say why and what to use
+export const listAgents = () => everyAgent().then((l) => l.filter((a) => !a.retired))
+export const refreshAllAgents = () => { agentsCache = null; return everyAgent() }
 // after an install : look again for what is on this computer
 export const refreshAgents = () => { agentsCache = null; return listAgents() }
 
@@ -118,7 +123,7 @@ const left = (t: number | null) => {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`
 }
 const tone = (p: number) => (p >= 95 ? 'text-bad' : p >= 80 ? 'text-warn' : 'text-text-2')
-const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
+const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
 const maskEmail = (e: string) => { const [u, d] = e.split('@'); return d ? `${u.slice(0, Math.min(4, Math.max(1, u.length - 2)))}•••@${d}` : e }
 
 /* status bar meters : for each signed-in agent, how much of the limit is used and how long until it resets, kept live */
@@ -127,6 +132,25 @@ export function UsageMeters() {
   const [list, setList] = useState<AgentUsage[]>([])
   const [busy, setBusy] = useState(false)
   const [, tick] = useState(0)
+  // the meter clicked : its summary opens above it (each limit, how much is used, when it starts again)
+  const [open, setOpen] = useState<{ id: string; left: number; bottom: number } | null>(null)
+  const card = useRef<HTMLDivElement>(null)
+  // the accounts of the agent whose summary is open : another one is put in use from there
+  const [accounts, setAccounts] = useState<Account[]>([])
+  useEffect(() => { setAccounts([]); if (open) void window.mira.accounts.list(open.id).then(setAccounts).catch(() => { /* an agent with one account */ }) }, [open?.id])
+  const useAccount = async (agent: string, id: string) => {
+    if (!(await window.mira.accounts.use(agent, id))) return
+    setAccounts(await window.mira.accounts.list(agent))
+    // the meters read the new account at once, and the tabs already open follow it (see App)
+    window.dispatchEvent(new CustomEvent('mira:account', { detail: agent }))
+  }
+  useEffect(() => {
+    if (!open) return
+    const out = (e: MouseEvent) => { if (!card.current?.contains(e.target as Node)) setOpen(null) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(null) }
+    const t = setTimeout(() => window.addEventListener('mousedown', out)); window.addEventListener('keydown', esc)
+    return () => { clearTimeout(t); window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc) }
+  }, [open])
   const load = (force = false) => { setBusy(true); void window.mira.agents.usage(force).then((l) => { setList(l); setBusy(false) }) }
   useEffect(() => {
     load()
@@ -153,7 +177,8 @@ export function UsageMeters() {
         const head = [NAMES[u.id] ?? u.id, u.account && `on ${who(u.account)}`].filter(Boolean).join(' ')
         const moved = sw ? `\n${who(sw.from)} reached its limit: new sessions start on ${who(sw.to)}. Sessions already open keep their account until you restart them.` : ''
         return (
-          <span key={u.id} title={`${head}\n${tip}${moved}`} className="flex items-center gap-1.5">
+          <button key={u.id} title={`${head}\n${tip}${moved}\nClick for the detail`} className="flex items-center gap-1.5 rounded-xs hover:text-text"
+            onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setOpen((o) => (o?.id === u.id ? null : { id: u.id, left: Math.max(8, Math.min(r.left, window.innerWidth - 300)), bottom: window.innerHeight - r.top + 6 })) }}>
             <AgentIcon id={u.id} size={12} />
             {sw && <span className="text-warn">Switched to {who(sw.to)}</span>}
             {/* a small bar and the percentage ; when it resets is in the tooltip */}
@@ -161,9 +186,49 @@ export function UsageMeters() {
               <span className="block h-full rounded-full bg-text-2" style={{ width: `${Math.max(4, Math.min(100, left_ ? 100 - w.used : w.used))}%` }} />
             </span>
             <span className={`tnum ${tone(w.used)}`}>{left_ ? `${Math.max(0, 100 - Math.round(w.used))}% left` : `${Math.round(w.used)}%`}</span>
-          </span>
+          </button>
         )
       })}
+      {open && (() => {
+        const u = list.find((x) => x.id === open.id)
+        if (!u) return null
+        const left_ = st?.usageAs === 'left'
+        const who = u.account ? (st?.hideEmail ? maskEmail(u.account) : u.account) : ''
+        const line = (label: string, x: UsageWindow | null) => x && (
+          <div className="mt-2">
+            <div className="flex text-meta"><span className="text-text-2">{label}</span><span className={`ml-auto tnum ${tone(x.used)}`}>{left_ ? `${Math.max(0, 100 - Math.round(x.used))}% left` : `${Math.round(x.used)}% used`}</span></div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-text-2" style={{ width: `${Math.max(2, Math.min(100, left_ ? 100 - x.used : x.used))}%` }} /></div>
+            <div className="mt-1 text-meta text-text-3">{x.resetsAt ? `Starts again in ${left(x.resetsAt)}` : x.used > 0 ? 'No reset time given' : 'Nothing used yet'}</div>
+          </div>
+        )
+        const groups = u.groups?.length ? u.groups : [{ name: '', models: '', limits: [u.session && { label: 'Session', ...u.session }, u.weekly && { label: 'Week', ...u.weekly }].filter((x): x is { label: string } & UsageWindow => !!x) }]
+        return (
+          <div ref={card} style={{ left: open.left, bottom: open.bottom }} className="fixed z-50 w-72 cursor-default rounded-md border border-line-strong bg-bg p-3 text-left text-body shadow-[var(--mira-shadow-float)]">
+            <div className="flex items-center gap-2"><AgentIcon id={u.id} size={14} /><span className="font-medium text-text">{NAMES[u.id] ?? u.id}</span>{who && <span className="ml-auto min-w-0 truncate text-meta text-text-3">{who}</span>}</div>
+            {groups.map((g, i) => (
+              <div key={g.name || i} className={i ? 'mt-3 border-t border-line pt-3' : 'mt-1'}>
+                {g.name && <div className="text-meta font-medium text-text">{g.name}</div>}
+                {g.models && <div className="mt-0.5 text-meta text-text-3">{g.models}</div>}
+                {g.limits.map((x) => <div key={x.label}>{line(x.label, x)}</div>)}
+                {!g.limits.length && <div className="mt-2 text-meta text-text-3">No limit given</div>}
+              </div>
+            ))}
+            {accounts.filter((a) => a.signedIn).length > 1 && (
+              <div className="mt-3 border-t border-line pt-2">
+                <div className="px-1 pb-1 text-meta text-text-3">Account in use</div>
+                {accounts.filter((a) => a.signedIn && !a.same).map((a) => (
+                  <button key={a.id} disabled={a.active} onClick={() => void useAccount(u.id, a.id)} title={a.active ? 'The account in use' : 'Use this account: new tabs start on it, and the tabs open continue on it'}
+                    className={`flex h-7 w-full items-center gap-2 rounded-sm px-1 text-left text-body ${a.active ? 'text-text' : 'text-text-2 hover:bg-surface-1 hover:text-text'}`}>
+                    <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${a.active ? 'bg-ok' : 'bg-off'}`} />
+                    <span className="min-w-0 truncate">{st?.hideEmail ? maskEmail(a.email) : a.email || 'Signed in'}</span>
+                    {a.plan && <span className="ml-auto shrink-0 text-meta text-text-3">{a.plan}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })()}
       <button onClick={() => load(true)} title="Refresh usage" className="grid h-5 w-5 place-items-center rounded-xs hover:bg-surface-2 hover:text-text">
         <RefreshCw size={12} className={busy ? 'animate-spin' : ''} />
       </button>

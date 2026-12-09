@@ -2,12 +2,12 @@
 import { ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { devNull, homedir } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
-import { accountEnv, activeDir, claudeKeychainService, geminiPersonal, listAccounts, useAccount, type Account } from './accounts'
+import { accountDirs, accountEnv, activeDir, claudeKeychainService, geminiPersonal, listAccounts, useAccount, type Account } from './accounts'
 import { hookCmd } from './agentevents'
 import { boardHookCmd, boardToolHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
 import { copyAt, copyRules, copyHookCmd, copyToolHookCmd } from './copies'
@@ -52,7 +52,12 @@ async function installed(): Promise<Record<string, string>> {
 
 export type Window = { used: number; resetsAt: number | null }
 // account : the e-mail of the account in use ; switched : the last time Mira moved to another account at the limit
-export type Usage = { id: string; session: Window | null; weekly: Window | null; account?: string; switched?: { from: string; to: string; at: number } }
+// groups : the detail behind the meter, for its summary : each of the agent's own limits (session, week, a week for one model), under the family of models it counts for
+export type Usage = { id: string; session: Window | null; weekly: Window | null; account?: string; switched?: { from: string; to: string; at: number }; groups?: Group[] }
+export type Group = { name: string; models: string; limits: { label: string; used: number; resetsAt: number | null }[] }
+// a window of so many seconds, said as the user knows it
+const span = (sec?: number) => (!sec ? 'Limit' : sec <= 6 * 3600 ? `Session (${Math.max(1, Math.round(sec / 3600))} hours)` : sec >= 6 * 86400 && sec <= 8 * 86400 ? 'Week' : `${Math.round(sec / 86400)} days`)
+const words = (k: string) => { const t = k.replace(/_/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1) }
 
 const ts = (v: unknown): number | null => {
   if (v == null || v === '') return null
@@ -79,7 +84,7 @@ const signedOut = (id: string): null => { delete last[id]; return null }
 const keep = (u: Usage): Usage => (last[u.id] = u)
 
 // one account's limits : null when it is signed out, undefined when the request failed
-type Limits = { session: Window | null; weekly: Window | null }
+type Limits = { session: Window | null; weekly: Window | null; groups?: Group[] }
 async function claudeLimits(dir: string | null): Promise<Limits | null | undefined> {
   const token = await claudeToken(dir)
   if (!token) return null
@@ -91,7 +96,24 @@ async function claudeLimits(dir: string | null): Promise<Limits | null | undefin
   const d = await r.json().catch(() => null)
   if (!d) return undefined
   const w = (x: { utilization?: number; used_percentage?: number; resets_at?: unknown } | undefined) => x ? win(x.utilization ?? x.used_percentage, x.resets_at) : null
-  return { session: w(d.five_hour), weekly: w(d.seven_day) }
+  // every limit the account has, as Claude names them : the session, the week for all models, and a week of its own for some models
+  const limits: Group['limits'] = []
+  /* Claude lists its limits itself : the session, the week for all models, and a week of its own for a model counted
+     apart (Fable), named as Claude names it. An older answer has them as fields, read below */
+  type L = { kind?: string; percent?: number; percent_precise?: number; resets_at?: unknown; scope?: { model?: { display_name?: unknown } | null; surface?: unknown } | null }
+  if (Array.isArray(d.limits)) for (const l of d.limits as L[]) {
+    const x = win(l?.percent_precise ?? l?.percent, l?.resets_at)
+    if (!x) continue
+    const of = typeof l.scope?.model?.display_name === 'string' ? l.scope.model.display_name : typeof l.scope?.surface === 'string' ? l.scope.surface : ''
+    limits.push({ label: l.kind === 'session' ? 'Session (5 hours)' : l.kind === 'weekly_all' ? 'Week, all models' : l.kind === 'weekly_scoped' ? `Week, ${(of || 'one model').slice(0, 40)}` : words(String(l.kind ?? 'limit')).slice(0, 40), ...x })
+  }
+  if (!limits.length) for (const [k, v] of Object.entries(d as Record<string, unknown>)) {
+    const x = v && typeof v === 'object' ? w(v as { utilization?: number }) : null
+    if (!x) continue
+    const m = /^seven_day_(.+)$/.exec(k)
+    limits.push({ label: k === 'five_hour' ? 'Session (5 hours)' : k === 'seven_day' ? 'Week, all models' : m ? `Week, ${words(m[1])}` : words(k), ...x })
+  }
+  return { session: w(d.five_hour), weekly: w(d.seven_day), groups: limits.length ? [{ name: '', models: '', limits }] : undefined }
 }
 
 async function codexLimits(dir: string | null): Promise<Limits | null | undefined> {
@@ -108,7 +130,36 @@ async function codexLimits(dir: string | null): Promise<Limits | null | undefine
   const ws = [d.rate_limit?.primary_window, d.rate_limit?.secondary_window].filter(Boolean)
     .sort((a: { limit_window_seconds?: number }, b: { limit_window_seconds?: number }) => (a.limit_window_seconds ?? 0) - (b.limit_window_seconds ?? 0))
   const w = (x?: { used_percent?: number; reset_at?: unknown }) => x ? win(x.used_percent, x.reset_at) : null
-  return { session: w(ws[0]), weekly: w(ws[1]) }
+  // the detail : the account's own windows, then the limits counted apart (a model of its own, code review) when it has some
+  type W = { used_percent?: number; reset_at?: unknown; limit_window_seconds?: number }
+  const rows = (r?: { primary_window?: W; secondary_window?: W }): Group['limits'] => [r?.primary_window, r?.secondary_window].filter((x): x is W => !!x && typeof x.used_percent === 'number')
+    .sort((a, b) => (a.limit_window_seconds ?? 0) - (b.limit_window_seconds ?? 0)).map((x) => ({ label: span(x.limit_window_seconds), used: x.used_percent!, resetsAt: ts(x.reset_at) }))
+  const groups: Group[] = [{ name: '', models: '', limits: rows(d.rate_limit) }]
+  if (Array.isArray(d.additional_rate_limits)) for (const a of d.additional_rate_limits as { limit_name?: unknown; rate_limit?: { primary_window?: W; secondary_window?: W } }[]) groups.push({ name: typeof a?.limit_name === 'string' ? a.limit_name.slice(0, 60) : 'Other limit', models: '', limits: rows(a?.rate_limit) })
+  if (d.code_review_rate_limit) groups.push({ name: 'Code review', models: '', limits: rows(d.code_review_rate_limit) })
+  return { session: w(ws[0]), weekly: w(ws[1]), groups: groups.filter((g) => g.limits.length) }
+}
+
+/* Antigravity : its own command says what is left of the Google subscription (agy usage --json) : the Gemini models
+   share a 5-hour limit (the session) and a weekly one. It answers in what is left, the meters count what is used */
+let agy: string | undefined
+async function antigravityUsage(): Promise<Usage | null> {
+  agy ??= (await installed()).antigravity
+  if (!agy) return signedOut('antigravity')
+  // asked without a log file of its own : Antigravity otherwise leaves one each time
+  const out = await run(agy, ['--log-file', devNull, 'usage', '--json'], 15000)
+  let d: { status?: string; command?: { data?: { groups?: { name?: string; description?: string; buckets?: { id?: string; window?: string; remaining_fraction?: number; reset_time?: string }[] }[] } } } | null = null
+  try { d = JSON.parse(out.slice(out.indexOf('{'))) } catch { /* not an answer */ }
+  const groups = d?.command?.data?.groups
+  // no answer : a slow network keeps the last one, an account signed out has none
+  if (!groups?.length) return d && d.status !== 'SUCCESS' ? signedOut('antigravity') : kept('antigravity')
+  const g = groups.find((x) => x.buckets?.some((b) => b.id?.startsWith('gemini'))) ?? groups[0]
+  type G = NonNullable<typeof groups>[number]
+  const w = (x: G, name: string) => { const b = x.buckets?.find((y) => y.window === name); return b && typeof b.remaining_fraction === 'number' ? win(Math.max(0, Math.min(100, (1 - b.remaining_fraction) * 100)), b.reset_time) : null }
+  // its summary keeps to Google's own models : the limits of the other makers' models it can also run are theirs to show
+  const session = w(g, '5h'), weekly = w(g, 'weekly')
+  const limits = [session && { label: 'Session (5 hours)', ...session }, weekly && { label: 'Week', ...weekly }].filter((x): x is Group['limits'][number] => !!x)
+  return keep({ id: 'antigravity', session, weekly, groups: [{ name: String(g.name ?? '').slice(0, 60), models: String(g.description ?? '').replace(/^Models within this group:\s*/i, '').slice(0, 300), limits }] })
 }
 
 const LIMITS = { claude: claudeLimits, codex: codexLimits }
@@ -155,7 +206,7 @@ let cache: { at: number; on: string; p: Promise<Usage[]> } | null = null
 function usage(force = false): Promise<Usage[]> {
   const on = `${activeDir('claude')}|${activeDir('codex')}`
   if (!force && cache && cache.on === on && Date.now() - cache.at < 60_000) return cache.p
-  const p = Promise.all([agentUsage('claude').catch(() => null), agentUsage('codex').catch(() => null)]).then((l) => l.filter((u): u is Usage => !!u))
+  const p = Promise.all([agentUsage('claude').catch(() => null), agentUsage('codex').catch(() => null), antigravityUsage().catch(() => null)]).then((l) => l.filter((u): u is Usage => !!u))
   cache = { at: Date.now(), on, p }
   return p
 }
@@ -203,7 +254,9 @@ export function registerAgents(): void {
   ipcMain.handle('board:set', (_e, id: string, on: boolean) => ((BOARD_AGENTS as readonly string[]).includes(id) ? boardSet(id, !!on) : 'Unknown agent'))
   ipcMain.handle('agents:list', async () => {
     const ok = await installed()
-    return AGENTS.map((a) => ({ ...a, installed: !!ok[a.id], path: ok[a.id] ?? null }))
+    // retired : Gemini CLI where it would sign in with a personal Google account, which Google no longer serves there (Antigravity CLI took its place) : not offered
+    const dead = geminiPersonal()
+    return AGENTS.map((a) => ({ ...a, installed: !!ok[a.id], path: ok[a.id] ?? null, retired: a.id === 'gemini' && dead }))
   })
   // the MCP servers Claude Code knows (names only, never their keys) : shown in settings so you see they carry over
   ipcMain.handle('agents:mcp', async () => {
@@ -289,7 +342,21 @@ export function registerAgents(): void {
     const sid = typeof session?.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.id) ? session.id : ''
     // a conversation is resumed only if Claude saved it (a tab where nothing was typed has none)
     const saved = (d: string) => { try { return readdirSync(join(d, 'projects')).some((f) => existsSync(join(d, 'projects', f, `${sid}.jsonl`))) } catch { return false } }
-    const resumable = !!sid && !!session?.resume && saved(activeDir('claude') || join(homedir(), '.claude'))
+    /* Each account keeps its conversations in its own folder. A conversation continued on another account (the account
+       changed while its tab was open) is copied to the account in use first, from the folder that has its latest
+       state : Claude then resumes it there, with nothing lost and no sign-in asked */
+    const into = activeDir('claude') || join(homedir(), '.claude')
+    if (sid && session?.resume) try {
+      let best: { file: string; sub: string; at: number } | null = null
+      for (const d of accountDirs('claude')) {
+        let subs: string[] = []
+        try { subs = readdirSync(join(d, 'projects')) } catch { continue }
+        for (const sub of subs) { const file = join(d, 'projects', sub, `${sid}.jsonl`); try { const at = statSync(file).mtimeMs; if (!best || at > best.at) best = { file, sub, at } } catch { /* not in this one */ } }
+      }
+      const to = best && join(into, 'projects', best.sub, `${sid}.jsonl`)
+      if (best && to && best.file !== to && (!existsSync(to) || statSync(to).mtimeMs < best.at)) { mkdirSync(join(into, 'projects', best.sub), { recursive: true }); copyFileSync(best.file, to) }
+    } catch { /* not copied : the tab starts a new conversation */ }
+    const resumable = !!sid && !!session?.resume && saved(into)
     const cont = id === 'claude' && sid ? (resumable ? ['--resume', sid] : ['--session-id', sid]) : []
     // the model set for this agent in Mira : every tab of it uses that one (unless the extra arguments already name a model)
     const named = /(?:^|\s)(?:--model|-m)(?:=|\s)/.test(conf?.args ?? '')

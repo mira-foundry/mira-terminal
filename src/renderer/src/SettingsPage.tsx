@@ -4,7 +4,7 @@ import { Mic, Smartphone, Globe, ArrowLeft, ChevronRight, Bell, Bot, Code2, Keyb
 import { CustomizePage } from './CustomizePage'
 import { TINTS, PALETTES, TASK_PALETTES } from './appearance'
 import { ColorSwatch } from './ColorPicker'
-import { AgentIcon, refreshAgents } from './agents'
+import { AgentIcon, refreshAllAgents as refreshAgents } from './agents'
 import { useSettings } from './settings'
 import { SecondaryButton } from './ui'
 import { SideProjects, stClass, projectState, type SideTab } from './SideProjects'
@@ -345,7 +345,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
           {section === 'agents' && (
             <>
               <Card title="Defaults">
-                {L('defaultAgent', 'Default agent', kbd('Opened by ⌘⌥T and listed first in the new tab menu.'), <Choice value={s.defaultAgent} options={agents.filter((a) => a.installed).map((a) => [a.id, a.label] as [string, string])} set={(v) => set({ defaultAgent: v })} />)}
+                {L('defaultAgent', 'Default agent', kbd('Opened by ⌘⌥T and listed first in the new tab menu.'), <Choice value={s.defaultAgent} options={agents.filter((a) => a.installed && !a.retired).map((a) => [a.id, a.label] as [string, string])} set={(v) => set({ defaultAgent: v })} />)}
                 {L('agentMode', 'Permissions for all agents', s.agentMode === 'yolo' ? 'Agents run commands and edit files without asking. Only in trusted projects.' : s.agentMode === 'auto' ? 'Claude Code, Codex and Antigravity work without asking: Claude and Antigravity judge what is safe, Codex stays in the project. Mira adds no prompt of its own. Only in trusted projects: elsewhere, and for the other agents, they ask first.' : 'What agents may do without asking you. Each agent can differ below.',
                   <Choice value={s.agentMode} options={([['default', 'Ask first'], ['edits', 'Accept edits'], ['plan', 'Plan only'], ['auto', 'Auto'], ['yolo', 'Skip all prompts']] as [string, string][]).filter(([v]) => v !== 'yolo' || !s.lockYolo)} danger="yolo" set={(v) => set({ agentMode: v as Settings['agentMode'] })} />)}
               </Card>
@@ -366,7 +366,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 const c = s.agents[a.id]
                 const modes: [string, string][] = [['inherit', 'Same as all'], ['default', 'Ask first'], ['edits', 'Accept edits'], ...(a.id === 'claude' ? [['plan', 'Plan only'] as [string, string]] : []), ...(a.id === 'claude' || a.id === 'codex' || a.id === 'antigravity' ? [['auto', 'Auto'] as [string, string]] : []), ['yolo', 'Skip all prompts']]
                 return (
-                  <Card key={a.id} id={`agent-${a.id}`} flash={flash} title={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}<span className="font-mono text-meta text-text-3">{a.path?.replace(/^\/Users\/[^/]+/, '~')}</span></span>}>
+                  <Card key={a.id} id={`agent-${a.id}`} flash={flash} hint={a.retired ? 'Google\u2019s agent for a Gemini API key, or a work or school Google account. Hidden from the menus here: this account is a personal Google account, which no longer signs in to it. Use Antigravity CLI, or choose a Gemini API key in it (/auth) and it comes back.' : GOOGLE[a.id]} title={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}<span className="font-mono text-meta text-text-3">{a.path?.replace(/^\/Users\/[^/]+/, '~')}</span></span>}>
                     <AgentAccounts agent={a.id} label={a.label} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />
                     <Line id="agent-mode" flash={flash} label="Permission mode" hint={c.mode === 'yolo' ? 'Runs commands and edits files without asking. Only in trusted projects.' : c.mode === 'auto' ? 'Decides what is safe on its own and asks only for the rest.' : c.mode === 'inherit' ? 'Follows the permissions set for all agents.' : 'What this agent may do without asking you.'}>
                       <Choice value={c.mode} options={modes.filter(([v]) => v !== 'yolo' || !s.lockYolo)} danger="yolo" set={(v) => set({ agents: { [a.id]: { mode: v as Settings['agents'][string]['mode'] } } })} />
@@ -377,7 +377,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                     <Line id="agent-args" flash={flash} label="Extra arguments" hint="Added to the command line.">
                       <TextField value={c.args} placeholder="--verbose" set={(v) => set({ agents: { [a.id]: { args: v } } })} />
                     </Line>
-                    <Line id="agent-show" flash={flash} label="Show in the new tab menu"><Toggle on={c.show} set={(v) => set({ agents: { [a.id]: { show: v } } })} /></Line>
+                    {!a.retired && <Line id="agent-show" flash={flash} label="Show in the new tab menu"><Toggle on={c.show} set={(v) => set({ agents: { [a.id]: { show: v } } })} /></Line>}
                     {a.id === 'claude' && <Line label="Config" hint="Plugins, MCP servers, skills and Claude Code's own settings."><span className="flex gap-2"><SecondaryButton onClick={() => setSection('customize')}>Customize</SecondaryButton><SecondaryButton onClick={() => void window.mira.openPath('claude')}>settings.json</SecondaryButton></span></Line>}
                     {a.id === 'codex' && <Line label="Config" hint="Codex's own settings and MCP servers."><SecondaryButton onClick={() => void window.mira.openPath('codex')}>config.toml</SecondaryButton></Line>}
                   </Card>
@@ -386,7 +386,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
               {agents.some((a) => !a.installed) && (
                 <Card title="Not installed" hint="Install opens a terminal with the official install command. Once it is done, the agent shows up here and in the new tab menu by itself.">
                   {agents.filter((a) => !a.installed).map((a) => (
-                    <Line key={a.id} label={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}</span>} hint={INSTALL[a.id]}>
+                    <Line key={a.id} label={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}</span>} hint={GOOGLE[a.id] ? `${GOOGLE[a.id]} ${INSTALL[a.id]}` : INSTALL[a.id]}>
                       {INSTALL[a.id] && <SecondaryButton onClick={() => { onRun?.(INSTALL[a.id], `Install ${a.label}`, `${a.label} installed`); onClose() }}>Install</SecondaryButton>}
                     </Line>
                   ))}
@@ -548,6 +548,11 @@ function Mark({ text, q }: { text: string; q: string }) {
   return <>{text.slice(0, i)}<b className="font-semibold text-text">{text.slice(i, i + n)}</b>{text.slice(i + n)}</>
 }
 
+/* Google has two agents, and which one works depends on the account : said on each, so the choice is made knowing it */
+const GOOGLE: Record<string, string> = {
+  antigravity: 'Google\u2019s agent for a personal Google account: free, Google AI Pro or Ultra.',
+  gemini: 'Google\u2019s agent for a Gemini API key, or a work or school Google account. A personal Google account no longer signs in to it: use Antigravity CLI.'
+}
 function Card({ title, hint, id, flash, children }: { title?: ReactNode; hint?: string; id?: string; flash?: string | null; children: ReactNode }) {
   return (
     <section data-set={id} className={`mt-6 rounded-md border px-4 py-1 transition-colors ${flash && flash === id ? 'border-accent-line' : 'border-line'}`}>
@@ -800,7 +805,7 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
       <div className="flex min-h-12 items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="text-body text-text">Accounts</div>
-          <div className="mt-0.5 text-meta text-text-3">{list[0]?.single ? `${label} keeps one sign-in, in this Mac's Keychain. To sign out, type /logout in it.` : 'Each account keeps its own sign-in. Extra accounts share your settings, plugins, skills and MCP servers.'}{agent === 'gemini' ? ' Google no longer lets personal Google accounts sign in to Gemini CLI: use a Gemini API key, or Antigravity CLI.' : ''}</div>
+          <div className="mt-0.5 text-meta text-text-3">{list[0]?.single ? `${label} keeps one sign-in, in this Mac's Keychain. To sign out, type /logout in it.` : 'Each account keeps its own sign-in. Extra accounts share your settings, plugins, skills and MCP servers.'}</div>
         </div>
         {!list[0]?.single && <SecondaryButton onClick={async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${label} sign in`) }}>Add account</SecondaryButton>}
       </div>
@@ -832,7 +837,7 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
             <span className="flex items-center gap-2">
               {a.active
                 ? <span className="flex h-7 items-center gap-1.5 rounded-sm border border-line-strong px-2.5 text-body text-text"><i className="h-1.5 w-1.5 rounded-full bg-ok" />In use</span>
-                : a.signedIn && !a.same && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(() => { load(); window.dispatchEvent(new Event('mira:account')) })}>Use</SecondaryButton>}
+                : a.signedIn && !a.same && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(() => { load(); window.dispatchEvent(new CustomEvent('mira:account', { detail: agent })) })}>Use</SecondaryButton>}
               {!a.signedIn && <SecondaryButton onClick={() => signIn(a)}>Sign in</SecondaryButton>}
               {!a.single && (a.signedIn || !a.system) && <button onClick={() => setAsking(a.id)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">{a.system ? 'Sign out' : 'Remove'}</button>}
             </span>

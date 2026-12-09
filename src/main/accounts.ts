@@ -104,7 +104,20 @@ function grokInfo(dir: string | null): Info {
 // Antigravity : its sign-in is in the Keychain ; its settings folder appears with the first launch, and an API key is set there
 function antigravityInfo(): Info {
   const s = json(join(H, '.gemini', 'antigravity-cli', 'settings.json'))
-  return { signedIn: !!s, email: s?.modelProvider === 'gemini' ? 'Gemini API key' : '', plan: '' }
+  if (!s) return none
+  if (s.modelProvider === 'gemini') return { signedIn: true, email: 'Gemini API key', plan: '' }
+  /* Who is signed in is in the Keychain, not in a file ; Antigravity writes the address in its own log each time it
+     signs in : read from its latest logs (their last 64 KB), else said as a Google account */
+  let email = ''
+  try {
+    const dir = join(H, '.gemini', 'antigravity-cli', 'log')
+    for (const f of readdirSync(dir).filter((n) => /^cli-.*\.log$/.test(n)).sort().reverse().slice(0, 8)) {
+      const t = readFileSync(join(dir, f), 'utf8').slice(-65536)
+      const m = [...t.matchAll(/applyAuthResult: email=([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)/g)].pop()
+      if (m) { email = m[1]; break }
+    }
+  } catch { /* no log yet */ }
+  return { signedIn: true, email: email || 'Google account', plan: '' }
 }
 
 /* each agent : the variable that points it at an account's folder (with what it needs to keep its sign-in there), its usual
@@ -157,6 +170,8 @@ export function useAccount(agent: AgentId, id: string): boolean {
   s.active[agent] = id; save(s); return true
 }
 
+// every folder an agent's accounts live in : the usual one, then each extra account's
+export const accountDirs = (agent: AgentId): string[] => [SPEC[agent].home, ...load()[agent]]
 /* the folder of the account in use, or null for the system one */
 export function activeDir(agent: AgentId): string | null {
   const s = load(), a = s.active[agent]

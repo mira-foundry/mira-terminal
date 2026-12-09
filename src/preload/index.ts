@@ -1,9 +1,9 @@
 /* Bridge between the UI and the main process: only these functions are exposed */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
-export type AgentInfo = { id: string; label: string; cmd: string; installed: boolean; path: string | null }
+export type AgentInfo = { id: string; label: string; cmd: string; installed: boolean; path: string | null; retired?: boolean }
 export type UsageWindow = { used: number; resetsAt: number | null }
-export type AgentUsage = { id: string; session: UsageWindow | null; weekly: UsageWindow | null; account?: string; switched?: { from: string; to: string; at: number } }
+export type AgentUsage = { id: string; session: UsageWindow | null; weekly: UsageWindow | null; account?: string; switched?: { from: string; to: string; at: number }; groups?: { name: string; models: string; limits: { label: string; used: number; resetsAt: number | null }[] }[] }
 export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean; folder?: string }
 export type ProjectFolder = { id: string; name: string; open: boolean }
 
@@ -82,14 +82,17 @@ const mira = {
   },
   // servers : machines where mira-serve keeps agents working while this computer is closed
   servers: {
-    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean; remote?: boolean }[]>,
+    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }[]>,
     // mira-serve on a server already added : the command that installs it, for a terminal tab
     install: (id: string) => ipcRenderer.invoke('servers:install', id) as Promise<{ command?: string; error?: string }>,
-    connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean; remote?: boolean }; error?: string }>,
+    connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
     qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string }[]>,
     remove: (id: string) => ipcRenderer.invoke('servers:remove', id) as Promise<boolean>,
     // a pod rented by the hour, stopped from the inside so it is no longer billed (what is outside /workspace is lost)
+    // a stopped pod started again by RunPod's API ; need: 'key' asks for the API key first (podKey keeps it encrypted ; without an argument, says whether one is kept)
+    startPod: (id: string) => ipcRenderer.invoke('servers:startPod', id) as Promise<{ ok?: boolean; need?: 'key'; error?: string }>,
+    podKey: (key?: string) => ipcRenderer.invoke('servers:podKey', key) as Promise<boolean>,
     stopPod: (id: string) => ipcRenderer.invoke('servers:stopPod', id) as Promise<{ ok?: boolean; error?: string }>,
     shell: (id: string, run?: string) => ipcRenderer.invoke('servers:shell', id, run) as Promise<string | null>,
     sendProject: (id: string, path: string) => ipcRenderer.invoke('servers:sendProject', id, path) as Promise<{ command?: string; error?: string }>,
@@ -98,9 +101,10 @@ const mira = {
     usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number } | null>,
     removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>,
     // an address, or the ssh command a provider shows ; need: 'password' asks for it (used once, to add this computer's key) ; pubkey : the key to add at the provider when the server takes keys only
-    // remote : shown in Remote projects (added from there) ; from the phone page it is not
+    // remote : shown in Remote projects (added from there) ; from the phone page it is not. replace : the id of the pod this new pod takes the place of
+    rename: (id: string, name: string) => ipcRenderer.invoke('servers:rename', id, name) as Promise<boolean>,
     setRemote: (id: string, on: boolean) => ipcRenderer.invoke('servers:setRemote', id, on) as Promise<boolean>,
-    add: (input: string, password?: string, remote?: boolean) => ipcRenderer.invoke('servers:add', input, password, remote) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean; remote?: boolean }; error?: string; need?: 'password'; who?: string; pubkey?: string }>,
+    add: (input: string, password?: string, remote?: boolean, replace?: string) => ipcRenderer.invoke('servers:add', input, password, remote, replace) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }; error?: string; need?: 'password'; who?: string; pubkey?: string }>,
     refresh: (id: string) => ipcRenderer.invoke('servers:refresh', id) as Promise<boolean>,
     setCommands: (id: string, list: { name: string; run: string }[]) => ipcRenderer.invoke('servers:setCommands', id, list) as Promise<boolean>,
     // whether a local model of the server sees images (null : the server did not say)

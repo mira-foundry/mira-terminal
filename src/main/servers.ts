@@ -3,7 +3,7 @@
    agents then run there in tmux. mira-serve (remote/), which keeps agents working while this computer is closed and lets
    a phone drive them, is set up afterwards, in a terminal tab you can see and answer. Every SSH call shares one
    connection (ControlMaster). Mira keeps no password. */
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, safeStorage } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
@@ -15,13 +15,16 @@ import { isKnown, listProjects } from './projects'
 // plain : a server reached over SSH only, nothing installed on it (no mira-serve, no phone) ; its terminals live in tmux
 // models : the local models Ollama holds on it, each one a chat to open ; commands : the user's own (another model, another tool), by name
 // ssh : user@host (or an alias of ~/.ssh/config) ; sshPort when it is not 22 ; key : the private key that opens it, when Mira added one or the user named one
-// pod : a pod rented by the hour (RunPod), by the id it has at its provider : Mira can stop it from the inside, so it is no longer billed
-export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; remote?: boolean; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }
+// pod : a pod rented by the hour (RunPod), by the id it has at its provider : Mira can stop it from the inside, so it is no longer billed.
+// ollama : Ollama is to be put back before its models show : 'missing' when its models are kept in /workspace/ollama but the program is gone (a pod
+//   started again keeps only /workspace), 'stopped' when it is installed and does not answer
+//   relay : its address at the provider's SSH relay (and the key that opens it), which stays the same when the pod starts again on another port
+export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; remote?: boolean; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string; relayKey?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean }
 const file = () => join(app.getPath('userData'), 'servers.json')
 const load = (): Server[] => { try { return JSON.parse(readFileSync(file(), 'utf8')) as Server[] } catch { return [] } }
 const save = (l: Server[]) => writeFileSync(file(), JSON.stringify(l, null, 1), { mode: 0o600 })
 export const listServers = (): Server[] => load()
-const shown = ({ token: _t, key: _k, ...s }: Server) => s
+const shown = ({ token: _t, key: _k, ...s }: Server) => ({ ...s, pod: s.pod && { id: s.pod.id, relay: s.pod.relay } })
 
 const remoteDir = () => (app.isPackaged ? join(process.resourcesPath, 'remote') : join(app.getAppPath(), 'remote'))
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
@@ -88,6 +91,7 @@ const why = (e: string): Why =>
     : 'other'
 // a relay that only opens a terminal typed by hand (RunPod's ssh.runpod.io) : Mira runs commands on a server, which it refuses
 const RELAY = "This command goes through your provider's SSH relay, which only opens a terminal typed by hand: Mira cannot work through it. In the pod's Connect tab, copy the other command, SSH over exposed TCP (ssh root@… -p …), and paste it here. If it is not offered, the pod needs a public IP and its port 22 exposed (TCP)."
+const isRelay = (host: string) => host === 'ssh.runpod.io'
 const explain = (w: Why, host: string, port: number | undefined, err: string) =>
   w === 'relay' ? RELAY
     : w === 'notfound' ? `No server is called ${host}. Use the IP address your provider gave you, like 203.0.113.7: the name after @ in the server's own prompt is not an address.`
@@ -132,19 +136,55 @@ async function addKey(t: Target, host: string, password: string): Promise<{ key?
   return { error: explain(why(r.err), host, t.port, r.err) }
 }
 
+/* A pod reached through its provider's relay (RunPod's ssh.runpod.io : the first command its Connect tab shows, opened by
+   the key of the account). The relay only gives a terminal, so Mira types into it, once : this computer's key is added
+   to the pod, its SSH server is started if it is not, and the pod says where it answers directly (its public address
+   and the port given to its port 22). Everything after that goes there. The mark is written in two pieces, so that the
+   terminal's echo of what was typed is not read as the answer */
+async function viaRelay(dest: string, key?: string): Promise<{ host: string; port: number; pod: string; key: string } | { error: string }> {
+  const own = await ownKey()
+  if (!own) return { error: 'Mira could not make an SSH key on this computer (ssh-keygen).' }
+  const script = `stty -echo 2>/dev/null; ${POD_ENV}; mkdir -p ~/.ssh && chmod 700 ~/.ssh && f=~/.ssh/authorized_keys && touch "$f" && chmod 600 "$f" && { grep -qF ${q(own.pub.split(' ')[1])} "$f" || { [ -z "$(tail -c1 "$f")" ] || echo >> "$f"; echo ${q(`${own.pub} mira-terminal`)} >> "$f"; }; }; pgrep -x sshd >/dev/null 2>&1 || service ssh start >/dev/null 2>&1; echo "MIRA""-DIRECT [$RUNPOD_PUBLIC_IP] [$RUNPOD_TCP_PORT_22] [$RUNPOD_POD_ID]"; exit`
+  const out = await new Promise<string>((res) => {
+    const c = spawn('ssh', ['-tt', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10', '-o', 'ControlPath=none', ...(key ? ['-i', key] : []), dest], { stdio: ['pipe', 'pipe', 'pipe'] })
+    let o = ''
+    const end = setTimeout(() => c.kill(), 30000)
+    c.stdout.on('data', (d) => { o += String(d); if (/MIRA-DIRECT \[/.test(o)) setTimeout(() => c.kill(), 500) })
+    c.stderr.on('data', (d) => { o += String(d) })
+    c.on('error', () => res(o)); c.on('close', () => { clearTimeout(end); res(o) })
+    c.stdin.on('error', () => { /* the relay closed first : what it said tells why */ })
+    c.stdin.write(`${script}\n`)
+  })
+  const m = /MIRA-DIRECT \[([0-9.]*)\] \[(\d*)\] \[([A-Za-z0-9-]*)\]/.exec(out)
+  if (!m) return { error: /Permission denied/i.test(out) ? "RunPod's relay refuses this computer's SSH key. Add the key to your RunPod account (Settings, SSH Public Keys), then connect again." : /not found|not running|no such|exited/i.test(out) ? 'RunPod says this pod is not running. Start it at RunPod, then connect again.' : 'Mira could not reach this pod through RunPod. Check that it is started.' }
+  if (!m[1] || !m[2]) return { error: 'This pod has no public address for SSH. At RunPod, edit the pod and expose its TCP port 22 (and choose a public IP), then connect again.' }
+  return { host: m[1], port: Number(m[2]), pod: m[3], key: own.key }
+}
+
 // the agents a server can run, by Mira's id : the command that starts each
 const SERVER_AGENTS: Record<string, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', cursor: 'cursor-agent', copilot: 'copilot', grok: 'grok', antigravity: 'agy' }
 /* What a RunPod pod knows about itself (its id, the key its own runpodctl uses) is in the environment of the container's
    first process : a shell opened over SSH does not always have it, so it is read from there */
 const POD_ENV = `while IFS= read -r -d '' v; do case "$v" in RUNPOD_*) export "$v";; esac; done 2>/dev/null < /proc/1/environ`
 // which of them are installed, read in a login shell so they are found where the user installed them ; and the pod's id, when the server is a pod that can stop itself
-const FIND_AGENTS = `bash -lc ${q(Object.entries(SERVER_AGENTS).map(([id, c]) => `command -v ${c} >/dev/null 2>&1 && echo ${id}`).join('; ') + `; command -v ollama >/dev/null 2>&1 && ollama list 2>/dev/null | awk 'NR>1{print "MODEL:"$1}'; ${POD_ENV}; [ -n "$RUNPOD_POD_ID" ] && command -v runpodctl >/dev/null 2>&1 && echo "POD:$RUNPOD_POD_ID"; echo MIRA-OK`)}`
+const FIND_AGENTS = `bash -lc ${q(Object.entries(SERVER_AGENTS).map(([id, c]) => `command -v ${c} >/dev/null 2>&1 && echo ${id}`).join('; ') + `; command -v ollama >/dev/null 2>&1 && ollama list 2>/dev/null | awk 'NR>1{print "MODEL:"$1}'; if command -v ollama >/dev/null 2>&1; then ollama list >/dev/null 2>&1 || echo OLLAMA:stopped; elif [ -d /workspace/ollama ]; then echo OLLAMA:missing; fi; ${POD_ENV}; [ -n "$RUNPOD_POD_ID" ] && command -v runpodctl >/dev/null 2>&1 && { echo "POD:$RUNPOD_POD_ID"; [ -n "$RUNPOD_API_KEY" ] && echo "PODKEY:$RUNPOD_API_KEY"; }; echo MIRA-OK`)}`
 // what that answer holds : the agents installed, the models Ollama serves there, and the pod it is
 const detect = (out: string) => {
   const found = out.split(/\s+/)
   const pod = found.find((w) => /^POD:[A-Za-z0-9-]{4,60}$/.test(w))?.slice(4)
-  return { agents: Object.fromEntries(Object.keys(SERVER_AGENTS).map((id) => [id, found.includes(id)])), models: found.filter((w) => /^MODEL:[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/.test(w)).map((w) => w.slice(6)), pod: pod ? { id: pod } : undefined }
+  // the key the pod itself holds for its provider's API (the one its runpodctl uses) : kept apart, encrypted, never in servers.json
+  const podOwnKey = found.find((w) => /^PODKEY:[A-Za-z0-9_.-]{20,300}$/.test(w))?.slice(7)
+  return { agents: Object.fromEntries(Object.keys(SERVER_AGENTS).map((id) => [id, found.includes(id)])), models: found.filter((w) => /^MODEL:[A-Za-z0-9][A-Za-z0-9._:/-]{0,80}$/.test(w)).map((w) => w.slice(6)), pod: pod ? { id: pod } : undefined, podOwnKey, ollama: found.includes('OLLAMA:missing') ? ('missing' as const) : found.includes('OLLAMA:stopped') ? ('stopped' as const) : undefined }
 }
+/* Ollama put back on a server, typed in a tab the user sees : installed with its own script when it is missing, then
+   started, and left running after the tab closes. It ends on the models it holds. On a pod, only /workspace is kept when
+   it stops : the models live in /workspace/ollama when that volume lets a file's permissions be changed, which Ollama
+   needs to record a model. A network volume that does not (seen : RunPod's, an object store) only keeps a copy : the
+   models are copied from it to the server's own disk before Ollama starts, and back to it by OLLAMA_KEEP */
+const OLLAMA_START = `command -v ollama >/dev/null 2>&1 || curl -fsSL https://ollama.com/install.sh | sh; if ! ollama list >/dev/null 2>&1; then if [ -d /workspace ] && [ -w /workspace ]; then if touch /workspace/.mira-chmod 2>/dev/null && chmod 600 /workspace/.mira-chmod 2>/dev/null; then mkdir -p /workspace/ollama && export OLLAMA_MODELS=/workspace/ollama; elif [ -d /workspace/ollama/blobs ]; then echo "Copying the models kept in /workspace to this server's own disk: a few minutes for a large model..."; mkdir -p ~/.ollama/models && cp -rn /workspace/ollama/. ~/.ollama/models/ 2>/dev/null; fi; rm -f /workspace/.mira-chmod; fi; nohup ollama serve > "$HOME/ollama.log" 2>&1 & disown; for i in $(seq 1 30); do ollama list >/dev/null 2>&1 && break; sleep 1; done; fi; echo; if ollama list >/dev/null 2>&1; then echo "Ollama is running. Its models:"; ollama list; else echo "Ollama did not start: see ~/ollama.log"; fi`
+/* the models on the server's own disk copied to /workspace/ollama, where a pod keeps them when it stops : only what is
+   not there yet. Nothing to do when Ollama already works in /workspace */
+const OLLAMA_KEEP = `if [ -d ~/.ollama/models/blobs ] && [ -d /workspace ] && [ -w /workspace ]; then mkdir -p /workspace/ollama && cp -rn ~/.ollama/models/. /workspace/ollama/ 2>/dev/null; fi; true`
 
 /* mira-serve packed for the server : its files, without node_modules */
 function pack(): Promise<{ archive: string; script: string }> {
@@ -155,16 +195,39 @@ function pack(): Promise<{ archive: string; script: string }> {
   return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
 }
 
+// when each pod's relay was last asked where the pod is
+const asked = new Map<string, number>()
+// the pods Mira has just started, and until when : their relay is asked often, since they are about to answer
+const starting = new Map<string, number>()
+/* The RunPod API key, the one secret Mira keeps : a pod that is stopped cannot be asked to start itself, only its
+   provider can. It is written encrypted by the system's keychain (safeStorage), read only to start a pod, and sent
+   nowhere but to RunPod's API */
+const podKeyFile = () => join(app.getPath('userData'), 'runpod.key')
+const podKey = (): string => { try { return safeStorage.decryptString(readFileSync(podKeyFile())) } catch { return '' } }
+/* The key a pod holds itself, read while it runs and kept the same way : tried first to start it again, so that the
+   user is asked for a key of their account only if RunPod refuses this one */
+const ownPodKeyFile = (id: string) => join(app.getPath('userData'), `runpod-${id.replace(/[^a-z0-9]/gi, '')}.key`)
+const keepOwnPodKey = (id: string, key?: string) => { try { if (key && safeStorage.isEncryptionAvailable()) writeFileSync(ownPodKeyFile(id), safeStorage.encryptString(key), { mode: 0o600 }) } catch { /* not kept : the user's key is asked instead */ } }
+const ownPodKey = (id: string): string => { try { return safeStorage.decryptString(readFileSync(ownPodKeyFile(id))) } catch { return '' } }
+
 export function registerServers(): void {
   ipcMain.handle('servers:list', () => load().map(shown))
   /* Add a server : the address is tried at once. A key that already opens it : done. If it asks a password, the answer
      says so and the next call brings it ; it is used once, to add this computer's key. A server seen for the first time
      is trusted as it is (what answering "yes" to ssh does) ; one whose identity changed is refused. */
-  ipcMain.handle('servers:add', async (_e, input: string, password?: string, remote?: boolean) => {
+  ipcMain.handle('servers:add', async (_e, input: string, password?: string, remote?: boolean, replace?: string) => {
     if (typeof input !== 'string' || input.length > 600) return { error: BAD_ADDRESS }
     const p = parseTarget(input)
     if ('error' in p) return { error: p.error }
-    if (p.host === 'ssh.runpod.io') return { error: RELAY }
+    // a pod's relay command : Mira goes through it once, to be let in at the pod's own address
+    let relay: { relay: string; relayKey?: string } | undefined
+    if (isRelay(p.host)) {
+      if (!p.user) return { error: RELAY }
+      const d = await viaRelay(`${p.user}@${p.host}`, p.key)
+      if ('error' in d) return { error: d.error }
+      relay = { relay: `${p.user}@${p.host}`, relayKey: p.key }
+      p.host = d.host; p.user = 'root'; p.port = d.port === 22 ? undefined : d.port; p.key = d.key
+    }
     const t: Target = { dest: p.user ? `${p.user}@${p.host}` : (await configUser(p.host)) === userInfo().username ? `root@${p.host}` : p.host, port: p.port, key: p.key }
     const trust = ['-o', 'StrictHostKeyChecking=accept-new']
     let r = await sshRun(t, FIND_AGENTS, 25000, trust)
@@ -180,13 +243,24 @@ export function registerServers(): void {
       r = await sshRun(t, FIND_AGENTS, 25000, trust)
       if (!r.ok || !r.out.includes('MIRA-OK')) return { error: `The password is right, but ${p.host} refuses the key Mira added: its SSH settings do not allow keys for ${t.dest}.` }
     }
-    const { agents, models, pod } = detect(r.out)
-    const same = (x: Server) => x.ssh === t.dest && (x.sshPort ?? 22) === (t.port ?? 22)
+    const { agents, models, pod, ollama, podOwnKey } = detect(r.out)
+    /* The same server as one already kept : same address and port. A pod started again answers on another port of the
+       same address : the entry kept for it, which no longer answers, is the one updated (its name and commands stay),
+       rather than left out of reach next to a new one */
+    const exact = (x: Server) => x.ssh === t.dest && (x.sshPort ?? 22) === (t.port ?? 22)
+    let moved: Server | undefined
+    if (pod && !load().some(exact)) {
+      // replace : the pod this one takes the place of, said by the user (a pod that could not start again, made anew at the provider)
+      moved = load().find((x) => x.pod?.id === pod.id || (!!relay && x.pod?.relay === relay.relay) || (typeof replace === 'string' && !!x.pod && x.id === replace))
+      if (!moved) for (const x of load().filter((x) => x.ssh === t.dest)) if (!(await sshRun(of(x), 'true', 6000)).ok) { moved = x; break }
+    }
+    const same = (x: Server) => exact(x) || x.id === moved?.id
     const old = load().find(same)
-    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old?.name ?? p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, models, commands: old?.commands, pod, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true,
+    const server: Server = { id: old?.id ?? randomBytes(5).toString('hex'), name: old && old.name !== old.ssh.slice(old.ssh.lastIndexOf('@') + 1) ? old.name : p.host, ssh: t.dest, sshPort: t.port, key: t.key ?? old?.key, token: old?.token ?? '', port: old?.port ?? 0, urls: old?.urls ?? [], agents, models, ollama, commands: old?.commands, pod: pod ? { ...pod, ...(relay ?? (old?.pod?.id === pod.id ? { relay: old.pod.relay, relayKey: old.pod.relayKey } : {})) } : undefined, addedAt: old?.addedAt ?? Date.now(), plain: old ? old.plain : true,
       // in Remote projects only when added from there (or chosen later) : a server added for the phone stays out of it
       remote: remote === true || old?.remote === true }
     save([...load().filter((x) => !same(x)), server])
+    keepOwnPodKey(server.id, podOwnKey)
     return { server: shown(server) }
   })
   // what the server has now, read again : an agent or a model installed since it was added
@@ -196,7 +270,8 @@ export function registerServers(): void {
     const r = await sshRun(of(s), FIND_AGENTS, 25000)
     if (!r.ok || !r.out.includes('MIRA-OK')) return false
     const now = detect(r.out)
-    save(load().map((x) => (x.id === id ? { ...x, agents: s.plain ? now.agents : { ...x.agents, ...now.agents }, models: now.models, pod: now.pod } : x)))
+    keepOwnPodKey(id, now.podOwnKey)
+    save(load().map((x) => (x.id === id ? { ...x, agents: s.plain ? now.agents : { ...x.agents, ...now.agents }, models: now.models, ollama: now.ollama, pod: now.pod ? { ...now.pod, ...(x.pod?.id === now.pod.id ? { relay: x.pod.relay, relayKey: x.pod.relayKey } : {}) } : x.pod?.relay ? x.pod : undefined } : x)))
     return true
   })
   /* the user's own commands on a server, shown in its menu next to the agents : a model served another way than with
@@ -235,7 +310,20 @@ export function registerServers(): void {
   ipcMain.handle('servers:status', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)
     if (!s) return 'unknown'
-    if (s.plain) return (await sshRun(of(s), 'true', 12000)).ok ? 'running' : 'unreachable'
+    if (s.plain) {
+      if ((await sshRun(of(s), 'true', 12000)).ok) return 'running'
+      /* a pod that no longer answers where it did : started again, it has another port and has lost this computer's key.
+         Mira asks its relay where it is now, at most every two minutes, and follows it there */
+      if (!s.pod?.relay || Date.now() - (asked.get(id) ?? 0) < ((starting.get(id) ?? 0) > Date.now() ? 8000 : 120000)) return 'unreachable'
+      asked.set(id, Date.now())
+      const d = await viaRelay(s.pod.relay, s.pod.relayKey)
+      if ('error' in d) return 'unreachable'
+      const next: Server = { ...s, ssh: `root@${d.host}`, sshPort: d.port === 22 ? undefined : d.port, key: d.key, name: s.name === s.ssh.slice(s.ssh.lastIndexOf('@') + 1) ? d.host : s.name, pod: { ...s.pod, id: d.pod || s.pod.id } }
+      if (!(await sshRun(of(next), 'true', 12000, ['-o', 'StrictHostKeyChecking=accept-new'])).ok) return 'unreachable'
+      save(load().map((x) => (x.id === id ? next : x)))
+      starting.delete(id)
+      return 'running'
+    }
     const r = await sshRun(of(s), "systemctl --user is-active mira-serve 2>/dev/null || (pgrep -f mira-serve/serve.mjs >/dev/null && echo active)", 12000)
     return !r.ok && !/active|inactive|failed/.test(r.out) ? 'unreachable' : /^active/m.test(r.out) ? 'running' : 'stopped'
   })
@@ -254,6 +342,8 @@ export function registerServers(): void {
     const s = load().find((x) => x.id === id)
     if (!s?.pod || !/^[A-Za-z0-9-]{4,60}$/.test(s.pod.id)) return { error: 'Mira does not know this server as a pod it can stop' }
     const t = of(s)
+    // its models first : what Ollama holds on the pod's own disk is lost when it stops
+    await sshRun(t, `bash -lc ${q(OLLAMA_KEEP)}`, 30 * 60000)
     const r = await sshRun(t, `bash -lc ${q(`${POD_ENV}; runpodctl stop pod ${s.pod.id}`)}`, 45000)
     const gone = async () => { await run('ssh', [...args(t), '-O', 'exit', t.dest], { timeout: 5000 }); return !(await sshRun(t, 'true', 12000)).ok }
     if (/\bstopped\b/i.test(r.out)) { await gone(); return { ok: true } }
@@ -261,9 +351,50 @@ export function registerServers(): void {
     if (await gone()) return { ok: true }
     return { error: `The pod did not stop. It says: ${r.out.trim().split('\n').filter((l) => l.trim()).pop()?.slice(0, 200) || 'nothing'}` }
   })
+  // whether a RunPod API key is kept ; with a key, it is kept (an empty one forgets it)
+  ipcMain.handle('servers:podKey', (_e, key?: string) => {
+    if (key === undefined) return !!podKey()
+    const k = typeof key === 'string' ? key.trim() : ''
+    if (!k) { rmSync(podKeyFile(), { force: true }); return false }
+    if (!/^[A-Za-z0-9_.-]{20,300}$/.test(k) || !safeStorage.isEncryptionAvailable()) return false
+    writeFileSync(podKeyFile(), safeStorage.encryptString(k), { mode: 0o600 })
+    return true
+  })
+  /* A stopped pod started again, by its provider's API. It comes back on another port, without this computer's key :
+     the status check then finds it through its relay (see servers:status), asked often for the next minutes */
+  ipcMain.handle('servers:startPod', async (_e, id: string) => {
+    const s = load().find((x) => x.id === id)
+    if (!s?.pod || !/^[A-Za-z0-9-]{4,60}$/.test(s.pod.id)) return { error: 'Mira does not know this server as a pod it can start' }
+    // the user's key when they gave one, then the pod's own
+    const keys = [podKey(), ownPodKey(id)].filter(Boolean)
+    if (!keys.length) return { need: 'key' as const }
+    const call = (key: string, pod: string) => fetch(`https://api.runpod.io/v2/pods/${pod}/action`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start' }), signal: AbortSignal.timeout(30000) })
+    try {
+      let r: Response | undefined
+      for (const key of keys) {
+        r = await call(key, s.pod.id)
+        if (r.status === 404) r = await call(key, `pod_${s.pod.id}`)
+        if (r.status !== 401 && r.status !== 403) break
+      }
+      if (!r) return { need: 'key' as const }
+      if (r.ok) { starting.set(id, Date.now() + 6 * 60000); asked.delete(id); return { ok: true } }
+      if (r.status === 401 || r.status === 403) return { need: 'key' as const, error: podKey() ? 'RunPod refuses this API key. Make one that may manage pods (RunPod, Settings, API Keys) and paste it here.' : undefined }
+      if (r.status === 404) return { error: 'RunPod knows no pod with this id on this account: it was deleted, or the key is of another account. Make a new pod at RunPod and paste its SSH command below.' }
+      const why = await r.json().then((j: { detail?: unknown; title?: unknown; code?: unknown }) => [j.code, j.detail ?? j.title].filter((x) => typeof x === 'string').join(': ')).catch(() => '')
+      return { error: `RunPod did not start the pod${why ? `: ${why.slice(0, 200)}` : ` (${r.status})`}. Its machine may have no free GPU right now: try again later, or make a new pod at RunPod and paste its SSH command below.` }
+    } catch { return { error: 'Mira could not reach RunPod. Check the internet connection.' } }
+  })
+  // the name a server is shown under, the user's own : its address stays what Mira connects to (and shows on hover)
+  ipcMain.handle('servers:rename', (_e, id: string, name: string) => {
+    const n = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : ''
+    // eslint-disable-next-line no-control-regex
+    if (!n || n.length > 40 || /[\x00-\x1f\x7f]/.test(n) || !load().some((x) => x.id === id)) return false
+    save(load().map((x) => (x.id === id ? { ...x, name: n } : x)))
+    return true
+  })
   // shown in the sidebar's Remote projects, or not : the user's choice for each server
   ipcMain.handle('servers:setRemote', (_e, id: string, on: boolean) => { save(load().map((x) => (x.id === id ? { ...x, remote: on === true } : x))); return true })
-  ipcMain.handle('servers:remove', (_e, id: string) => { save(load().filter((s) => s.id !== id)); return true })
+  ipcMain.handle('servers:remove', (_e, id: string) => { save(load().filter((s) => s.id !== id)); if (typeof id === 'string') rmSync(ownPodKeyFile(id), { force: true }); return true })
   // the git projects in the server's home folder and in /workspace, the volume a pod keeps (two levels down), for the sidebar : their full paths
   ipcMain.handle('servers:projects', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)
@@ -346,6 +477,7 @@ export function registerServers(): void {
     // an agent by its id, a local model (model:name, a chat with it through Ollama, its thinking left out when Ollama can) or one of the user's commands (cmd:name)
     if (agent !== undefined && typeof agent !== 'string') return null
     const run = !agent ? '' : Object.hasOwn(SERVER_AGENTS, agent) ? SERVER_AGENTS[agent]
+      : agent === 'ollama-start' ? OLLAMA_START
       : agent.startsWith('model:') && s.models?.includes(agent.slice(6)) ? `if ollama run --help 2>&1 | grep -q hidethinking; then ollama run ${q(agent.slice(6))} --hidethinking; else ollama run ${q(agent.slice(6))}; fi`
       : agent.startsWith('cmd:') ? s.commands?.find((c) => c.name === agent.slice(4))?.run ?? null : null
     if (run === null) return null
