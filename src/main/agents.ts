@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
-import { accountEnv, activeDir, claudeKeychainService, listAccounts, useAccount, type Account } from './accounts'
+import { accountEnv, activeDir, claudeKeychainService, geminiPersonal, listAccounts, useAccount, type Account } from './accounts'
 import { hookCmd } from './agentevents'
 import { boardHookCmd, boardToolHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
 import { copyAt, copyRules, copyHookCmd, copyToolHookCmd } from './copies'
@@ -298,6 +298,8 @@ export function registerAgents(): void {
     // settings file could put --dangerously-skip-permissions there
     const BYPASS = /(?:^|\s)(?:--dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--yolo|--force|--allow-all-tools|--always-approve|--permission-mode(?:=|\s+)bypassPermissions|--approval-mode(?:=|\s+)yolo)(?=\s|$)/gi
     const args = mode === 'yolo' ? conf?.args ?? '' : (conf?.args ?? '').replace(BYPASS, ' ').trim()
-    return { command: accountEnv(id) + before + [q(path), ...cont, ...flags, ...extra, ...model, args].filter(Boolean).join(' '), mode }
+    // said when the tab opens : what the user would otherwise find out through a sign-in that never ends
+    const note = id === 'gemini' && geminiPersonal() ? 'Google no longer serves personal Google accounts in Gemini CLI (Google AI Pro included): its sign-in is asked again and again. Use a Gemini API key (/auth in it), or Antigravity CLI.' : undefined
+    return { command: accountEnv(id) + before + [q(path), ...cont, ...flags, ...extra, ...model, args].filter(Boolean).join(' '), mode, note }
   })
 }

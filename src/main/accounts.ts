@@ -70,6 +70,17 @@ function geminiInfo(dir: string | null): Info {
   const key = json(join(g, 'settings.json'))?.security?.auth?.selectedType
   return { signedIn: !!email || existsSync(join(g, 'oauth_creds.json')) || (!!key && key !== 'oauth-personal'), email, plan: '' }
 }
+/* Gemini CLI on the account in use would sign in with a personal Google account (a gmail address, or no sign-in yet and
+   no API key chosen) : Google stopped serving those in Gemini CLI on 18 June 2026, Google AI Pro and Ultra included, so
+   the sign-in succeeds and is asked again, in a loop. A work or school account and an API key still work */
+export function geminiPersonal(): boolean {
+  if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) return false
+  const g = join(activeDir('gemini') ?? H, '.gemini')
+  const type = json(join(g, 'settings.json'))?.security?.auth?.selectedType
+  if (type && type !== 'oauth-personal') return false
+  const email = json(join(g, 'google_accounts.json'))?.active
+  return typeof email !== 'string' || !email || /@(gmail|googlemail)\.com$/i.test(email)
+}
 async function cursorInfo(dir: string | null): Promise<Info> {
   const out = await run('cursor-agent status 2>&1', dir ? { CURSOR_CONFIG_DIR: dir } : {})
   if (/not logged in|not authenticated|log ?in required/i.test(out)) return none

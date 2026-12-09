@@ -82,13 +82,15 @@ const mira = {
   },
   // servers : machines where mira-serve keeps agents working while this computer is closed
   servers: {
-    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; addedAt: number; plain?: boolean }[]>,
+    list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }[]>,
     // mira-serve on a server already added : the command that installs it, for a terminal tab
     install: (id: string) => ipcRenderer.invoke('servers:install', id) as Promise<{ command?: string; error?: string }>,
-    connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; addedAt: number; plain?: boolean }; error?: string }>,
+    connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
     qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string }[]>,
     remove: (id: string) => ipcRenderer.invoke('servers:remove', id) as Promise<boolean>,
+    // a pod rented by the hour, stopped from the inside so it is no longer billed (what is outside /workspace is lost)
+    stopPod: (id: string) => ipcRenderer.invoke('servers:stopPod', id) as Promise<{ ok?: boolean; error?: string }>,
     shell: (id: string, run?: string) => ipcRenderer.invoke('servers:shell', id, run) as Promise<string | null>,
     sendProject: (id: string, path: string) => ipcRenderer.invoke('servers:sendProject', id, path) as Promise<{ command?: string; error?: string }>,
     details: (id: string) => ipcRenderer.invoke('servers:details', id) as Promise<{ error?: string; plain?: boolean; machine?: { cpus: number; load: number; memTotal: number; memAvailable: number; diskTotal: number; diskFree: number; agentsMem: number; sessions: number }; projects?: { path: string; name: string; bytes: number }[]; agents?: Record<string, boolean> }>,
@@ -96,9 +98,16 @@ const mira = {
     usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number } | null>,
     removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>,
     // an address, or the ssh command a provider shows ; need: 'password' asks for it (used once, to add this computer's key) ; pubkey : the key to add at the provider when the server takes keys only
-    add: (input: string, password?: string) => ipcRenderer.invoke('servers:add', input, password) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; addedAt: number; plain?: boolean }; error?: string; need?: 'password'; who?: string; pubkey?: string }>,
+    add: (input: string, password?: string) => ipcRenderer.invoke('servers:add', input, password) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string }; addedAt: number; plain?: boolean }; error?: string; need?: 'password'; who?: string; pubkey?: string }>,
     refresh: (id: string) => ipcRenderer.invoke('servers:refresh', id) as Promise<boolean>,
     setCommands: (id: string, list: { name: string; run: string }[]) => ipcRenderer.invoke('servers:setCommands', id, list) as Promise<boolean>,
+    // whether a local model of the server sees images (null : the server did not say)
+    // eyes : when it does not, a model of the same server that does, to read images for it
+    model: (id: string, model: string) => ipcRenderer.invoke('servers:model', id, model) as Promise<{ vision: boolean | null; eyes: string | null }>,
+    // an image on the server read by that model : what is written on it and what it shows
+    describe: (id: string, model: string, path: string) => ipcRenderer.invoke('servers:describe', id, model, path) as Promise<{ text?: string; error?: string }>,
+    // a local file sent to the server's /tmp/mira-files : its path there
+    upload: (id: string, path: string) => ipcRenderer.invoke('servers:upload', id, path) as Promise<{ path?: string; error?: string }>,
     newProject: (id: string, name: string) => ipcRenderer.invoke('servers:newProject', id, name) as Promise<{ path?: string; error?: string }>,
     projects: (id: string) => ipcRenderer.invoke('servers:projects', id) as Promise<string[] | null>,
     open: (id: string, path?: string, agent?: string) => ipcRenderer.invoke('servers:open', id, path, agent) as Promise<string | null>
@@ -235,7 +244,7 @@ const mira = {
     list: () => ipcRenderer.invoke('agents:list') as Promise<AgentInfo[]>,
     usage: (force?: boolean) => ipcRenderer.invoke('agents:usage', force) as Promise<AgentUsage[]>,
     mcp: () => ipcRenderer.invoke('agents:mcp') as Promise<string[]>,
-    command: (id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string; copy?: string }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string } | null>
+    command: (id: string, root?: string, session?: { id?: string; resume?: boolean; mode?: string; copy?: string }) => ipcRenderer.invoke('agents:command', id, root, session) as Promise<{ command: string; mode: string; note?: string } | null>
   },
   notes: {
     create: (root?: string) => ipcRenderer.invoke('notes:create', root) as Promise<string>,
