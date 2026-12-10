@@ -5,7 +5,7 @@ import { settingsNow, useSettings } from './settings'
 import { terminalTheme, WEIGHTS } from './appearance'
 import { setDictationTarget } from './dictation'
 import { exchange, keepScreen, type Exchange } from './peek'
-import { Composer, editKey, refOf, statusOf, type InputView, type Status, type Span } from './Composer'
+import { Composer, editKey, refOf, statusOf, MODE_CYCLE, MODE_LABEL, type InputView, type ModeChoice, type Status, type Span } from './Composer'
 import { MessageSquare } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -43,11 +43,16 @@ type Props = {
   /* the agent shows a choice and waits (a permission, a menu) : for every agent, its hooks or not */ onNeeds?: () => void
   /* the last exchanges of this tab's previous session, written in the terminal when Mira reopens it */ previous?: Exchange[]; onPreviousClose?: () => void
   /* an agent's turn ended : your message and its answer */ onTurn?: (x: Exchange) => void
-  /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void }
+  /* the agent's permission mode changed (default, edits, plan, auto, yolo) */ onMode?: (mode: string) => void
+  /* the permission button of the message box : the mode the tab was started in (yolo : its prompts are skipped by a flag of
+     its command), the modes this agent has, and how to start it again in another one (not for an agent typed by hand in a
+     plain terminal : Mira did not write its command) */
+  perms?: { mode?: string; yolo?: boolean; modes: string[]; relaunch?: (mode: string) => void
+    /* the project is not trusted yet : Mira starts no agent in Auto or without prompts there (see agents:command). Trusts it */ trust?: () => void } }
 // the mode the agent's footer shows, as Mira's settings name it
 const MODE_KEY: Record<string, string> = { Ask: 'default', 'Accept edits': 'edits', Plan: 'plan', Auto: 'auto', Bypass: 'yolo' }
 
-export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, onNeeds, previous, onPreviousClose, onTurn, onMode }: Props) {
+export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, agent, label, active, focus = active, onTitle, onExit, onIdle, onWorking, onTurnEnd, onNeeds, previous, onPreviousClose, onTurn, onMode, perms }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<{ term: Terminal; fit: FitAddon; id?: string } | null>(null)
   const pasting = useRef(false)
@@ -131,6 +136,12 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
   // a pane too short to show anything above the agent's box : the last lines before it (from the scrollback) are shown in its place
   const [above, setAbove] = useState<string[] | null>(null)
   const [status, setStatus] = useState<Status>({})
+  const statusRef = useRef(status); statusRef.current = status
+  const viewRef = useRef(view); viewRef.current = view
+  /* prompts skipped by a flag given when the agent started : only Claude Code shows it as a mode of its own and leaves it with
+     Shift+Tab. For the others the flag holds whatever mode their footer names, until they are started again without it */
+  const flagged = !!perms?.yolo && composer?.agent !== 'claude'
+  const flaggedRef = useRef(flagged); flaggedRef.current = flagged
   const [voice, setVoice] = useState<'off' | 'listening' | 'working'>('off')
   const st = useSettings()
   // a theme change made outside settings (macOS switching light or dark) : recolour
@@ -280,7 +291,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     const BUSY = /esc to (interrupt|cancel)|ctrl\+c to (interrupt|cancel|stop)/i
     // the agent's footer, and the list of its background agents it draws there (● main, ○ general-purpose …, ↓ to manage) :
     // all of it goes under Mira's box, so the mode line is always in the same place
-    const FOOT = /shift\+tab|for shortcuts|\? for|auto mode|accept edits|plan mode|bypass permissions|\/effort|transcript saving|context left|esc to|ctrl\+|for agents|f2 to view|⚠|·\s+~|tokens|update available|background (tasks?|agents?)|to manage|^[●○◯◉]\s+\S/i
+    const FOOT = /shift\+tab|for shortcuts|\? for|auto mode|accept edits|plan mode|bypass permissions|\/effort|transcript saving|context left|esc to|ctrl\+|for agents|f2 to view|⚠|·\s+~|tokens|update available|background (tasks?|agents?)|to manage|^[●○◯◉]\s+\S|·\s+(?:none|low|medium|high|xhigh|max)\s*$/i
     const findInput = () => {
       cancelAnimationFrame(raf)
       raf = requestAnimationFrame(() => {
@@ -299,10 +310,13 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         const option = (r: number) => r >= 0 && /^\s+\d+\.\s/.test(line(r))
         const menu = (r: number, mark: string) => new RegExp(`^${mark}\\s*\\d+\\.\\s`).test(line(r).trimStart()) && (option(r - 1) || option(r + 1))
         let start = -1, first = -1, last = -1, end = -1
+        // Antigravity writes its placeholder and its hints in grey (the 8th colour), not as dim text
+        const grey = c.agent === 'antigravity'
         for (let r = rows - 1; r >= 1 && start < 0; r--) {
           const t = line(r).trimStart()
-          // Claude : "❯ …" right under a rule, closed by the next rule
-          if (c.agent !== 'codex' && t.startsWith('❯') && !menu(r, '❯') && rule(r - 1)) {
+          // Claude : "❯ …" right under a rule, closed by the next rule ; Antigravity : the same box, its mark a ">" in the first column
+          const mark = grey ? '>' : '❯'
+          if (c.agent !== 'codex' && (grey ? line(r).startsWith('>') : t.startsWith('❯')) && !menu(r, mark) && rule(r - 1)) {
             let k = r + 1; while (k < rows && !rule(k)) k++
             if (k < rows) { start = r - 1; first = r; last = k - 1; end = k }
           }
@@ -359,7 +373,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
           const width = ln.translateToString(true).length
           for (let x = 2; x < Math.max(width, 2); x++) {
             ln.getCell(x, cell)
-            const ch = cell.getChars() || ' ', dim = !!cell.isDim()
+            const ch = cell.getChars() || ' ', dim = !!cell.isDim() || (grey && cell.isFgPalette() && cell.getFgColor() === 8)
             if (cell.isInverse() && !caret) caret = { line: lines.length, col: x - 2 }
             const lastSpan = spans[spans.length - 1]
             if (lastSpan && lastSpan.dim === dim) lastSpan.text += ch; else spans.push({ text: ch, dim })
@@ -412,7 +426,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         setStatus((o) => (o.model === ns.model && o.effort === ns.effort && o.mode === ns.mode ? o : ns))
         // the permission mode the agent is in (changed with Shift+Tab) : kept with the tab, so it comes back in it
         const mode = ns.mode && MODE_KEY[ns.mode]
-        if (mode && mode !== lastMode) { lastMode = mode; onModeRef.current?.(mode) }
+        if (mode && mode !== lastMode && !flaggedRef.current) { lastMode = mode; onModeRef.current?.(mode) }
       })
     }
     term.onRender(findInput)
@@ -484,6 +498,41 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
   }
   const keys = (seq: string) => { const i = api.current?.id; if (i) window.mira.term.write(i, seq) }
 
+  /* the permission button : the mode in use is the one the agent's footer names, else the one the tab was started in. A mode
+     the agent reaches with Shift+Tab is switched to at once, in the same conversation ; any other one starts the agent again */
+  const seenMode = () => { const m = statusRef.current.mode; return m ? MODE_KEY[m] : undefined }
+  const cycle = composer ? MODE_CYCLE[composer.agent] ?? [] : []
+  // Claude Code only has "skip all prompts" among its Shift+Tab modes when it was started with it
+  const inCycle = (m: string) => !flagged && !!seenMode() && cycle.includes(m) && (m !== 'yolo' || !!perms?.yolo)
+  const modeNow = flagged ? 'yolo' : seenMode() ?? perms?.mode
+  const choices: ModeChoice[] = !perms || !composer ? [] : perms.modes.filter((m) => inCycle(m) || !!perms.relaunch).map((m) => ({
+    key: m, label: MODE_LABEL[m] ?? m,
+    // started by Mira in a mode that works without asking : only in a project the user trusts
+    off: !!perms.trust && m !== modeNow && !inCycle(m) && (m === 'yolo' || m === 'auto'),
+    hint: m === modeNow || inCycle(m) ? undefined : perms.trust && (m === 'yolo' || m === 'auto') ? 'Only in a project you trust' : composer.agent === 'claude' ? 'Starts again, same conversation' : 'Starts a new conversation'
+  }))
+  const pickMode = (target: string) => {
+    api.current?.term.focus()
+    if (target === modeNow) return
+    // Shift+Tab is only the mode key while the agent's input is on screen (in a menu it moves the selection)
+    if (!inCycle(target) || !viewRef.current) { perms?.relaunch?.(target); return }
+    const from = seenMode()
+    let presses = 0
+    const step = () => {
+      const before = seenMode()
+      if (before === target) return
+      // every mode tried and back where it started : this agent does not have it here (Claude Code's Auto, on some plans)
+      if (presses && before === from) { perms?.relaunch?.(target); return }
+      if (presses++ >= cycle.length) return
+      keys('\x1b[Z')
+      let waited = 0
+      // the next press waits for the footer to name the new mode ; a footer that does not change stops it there
+      const wait = () => { if (seenMode() !== before) step(); else if ((waited += 60) < 1200) setTimeout(wait, 60) }
+      setTimeout(wait, 60)
+    }
+    step()
+  }
+
   const send = () => { const i = api.current?.id; if (i && ask) window.mira.term.write(i, ask); setAsk(null); api.current?.term.focus() }
   const lines = ask ? ask.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/).length : 0
   return (
@@ -499,7 +548,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         {composer && raw && !short && <button onClick={() => setRaw(false)} title="Back to the message box" className="absolute top-2 right-3 z-10 flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 text-meta text-text-2 hover:text-text"><MessageSquare size={13} />Message box</button>}
       </div>
       </div>
-      {front && composer && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><Composer agent={composer.agent} view={view} status={status} showFooter={cover?.height === null} focused={focus && active} paste={paste} keys={keys} focusTerm={() => api.current?.term.focus()} cwd={cwd} voice={voice} onRaw={() => setRaw(true)} /></div>}
+      {front && composer && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><Composer agent={composer.agent} view={view} status={status} mode={choices.length ? modeNow : undefined} modes={choices} onMode={pickMode} onTrust={choices.some((c) => c.off) ? perms?.trust : undefined} showFooter={cover?.height === null} focused={focus && active} paste={paste} keys={keys} focusTerm={() => api.current?.term.focus()} cwd={cwd} voice={voice} onRaw={() => setRaw(true)} /></div>}
       {remote && chat && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><ModelBox server={remote} model={chat.model} label={chat.label} focused={focus && active} write={keys} register={(f) => { boxAdd.current = f }} /></div>}
       {ring && <div className="pointer-events-none absolute inset-0 border border-warn" />}
       {dropOver && <div className="pointer-events-none absolute inset-1.5 z-[2] rounded-md border border-accent-line bg-accent-soft" />}

@@ -7,6 +7,7 @@ import { ManageServer } from './ManageServer'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Smartphone, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
+import { AGENT_MODES, MODE_LABEL } from './Composer'
 import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
 import { NoteView } from './NoteView'
@@ -184,7 +185,7 @@ export function App() {
           const session = t.agent === 'claude' ? (resume ? t.session : crypto.randomUUID()) : undefined
           // and comes back in the permission mode it was left in (switched with Shift+Tab)
           const c = await window.mira.agents.command(t.agent!, root, { id: session, resume, mode: t.mode, copy: t.copy ? t.cwd : undefined })
-          return { ...t, session, run: c?.command, yolo: c?.mode === 'yolo' }
+          return { ...t, session, run: c?.command, mode: c?.mode ?? t.mode, yolo: c?.mode === 'yolo' }
         }))).filter((t): t is NonNullable<typeof t> => !!t)
           // what was true when Mira closed is not any more : nothing works, waits or is unsaved in a tab that just reopened
           .map((t) => ({ ...t, status: undefined, quiet: undefined, since: undefined, move: undefined, dirty: undefined, seen: undefined }))
@@ -261,7 +262,7 @@ export function App() {
     const c = await window.mira.agents.command(a.id, current?.path, { id: session, copy: copy?.cwd })
     if (!c) { say(`${a.label} is not installed`); return }
     if (c.note) say(c.note, 15000)
-    addTerm({ title: a.label, run: c.command, agent: a.id, session, yolo: c.mode === 'yolo', ...(copy ? { cwd: copy.cwd, copy: true } : {}) }, into)
+    addTerm({ title: a.label, run: c.command, agent: a.id, session, mode: c.mode, yolo: c.mode === 'yolo', ...(copy ? { cwd: copy.cwd, copy: true } : {}) }, into)
   }
   /* the phone : it starts an agent in a project (Mira opens the tab, the phone follows it), and lets go of a terminal
      it had sized to its screen (the tab fits its pane again) */
@@ -375,7 +376,7 @@ export function App() {
       ].filter(Boolean).join('\n')
       run += ` --append-system-prompt '${ctx.replace(/'/g, `'\\''`)}'`
     }
-    addTerm({ title: b.label, cwd: copy?.cwd ?? current.path, copy: !!copy, run, agent: id, session, yolo: c.mode === 'yolo', block })
+    addTerm({ title: b.label, cwd: copy?.cwd ?? current.path, copy: !!copy, run, agent: id, session, mode: c.mode, yolo: c.mode === 'yolo', block })
   }
   /* the default agent in its own tab of a project, told what to work on (nothing is sent : it waits for you) */
   const agentWith = async (p: ProjectInfo, ctx: string, opts: Partial<TermTab>, agentId?: string) => {
@@ -389,7 +390,7 @@ export function App() {
     const run = id === 'claude' ? `${c.command} --append-system-prompt '${ctx.replace(/'/g, `'\\''`)}'` : c.command
     if (current?.id !== p.id) open(p)
     setPage(null)
-    addTerm({ cwd: copy?.cwd ?? p.path, copy: !!copy, run, agent: id, session, yolo: c.mode === 'yolo', ...opts }, undefined, p)
+    addTerm({ cwd: copy?.cwd ?? p.path, copy: !!copy, run, agent: id, session, mode: c.mode, yolo: c.mode === 'yolo', ...opts }, undefined, p)
     return true
   }
   /* a task started from the Tasks page : its own tab, the task and its part as context, the task moves to In progress */
@@ -628,6 +629,25 @@ export function App() {
     ptys.current.delete(t.key)
     setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: c.command, yolo: c.mode === 'yolo', gen: (y.gen ?? 0) + 1, move: undefined, status: undefined } : y)))
   }
+  /* The permission button of a tab's message box, for a mode the agent cannot switch to inside its conversation : the agent is
+     started again in that mode. Claude Code continues its conversation ; the other agents start a new one (the button says so) */
+  // the user says they trust a project (its map, or the permission button of one of its tabs) : its diagram checks run, and its agents may work without asking
+  const trustProject = async (p: ProjectInfo) => {
+    await window.mira.projects.trust(p.path, true); await window.mira.map.restart(p.path)
+    const q = { ...p, trusted: true }
+    setCurrent((c) => (c?.id === q.id ? q : c)); setProjects((l) => l.map((x) => (x.id === q.id ? q : x))); say('Project trusted')
+  }
+  const restartIn = async (t: TermTab, mode: string) => {
+    if (!t.agent) return
+    if (t.status === 'working') { say(`${AGENT_NAME[t.agent] ?? 'The agent'} is working: change its permissions once its turn is over`, 4000); return }
+    const root = projects.find((p) => p.id === t.projectId)?.path
+    const c = await window.mira.agents.command(t.agent, root, { id: t.session, resume: t.agent === 'claude' && !!t.session, mode, copy: t.copy ? t.cwd : undefined })
+    if (!c) return
+    // Mira's own rule (see agents:command) : no work without asking in a project the user has not trusted. The tab stays as it is
+    if (c.mode !== mode) { say(`${MODE_LABEL[mode] ?? 'This mode'} only works in a project you trust`, 5000); return }
+    ptys.current.delete(t.key)
+    setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: c.command, mode: c.mode, yolo: c.mode === 'yolo', gen: (y.gen ?? 0) + 1, status: undefined } : y)))
+  }
   useEffect(() => {
     const moved = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== 'claude') return
@@ -744,7 +764,7 @@ export function App() {
           root={current.name} path={current.path} onTasks={() => showTodo({ project: current.id, part: picked.id })} agent={st?.defaultAgent ?? 'claude'} onDevelop={(withAgent) => void developBlock(picked, withAgent)} onOpen={() => { postToMap({ type: 'mira:open', id: picked.id }); setPicked(null) }} onClose={() => setPicked(null)} />
       )}
       <MapView key={`${current.id}${current.trusted ? '-t' : ''}`} project={current} visible={visible}
-        onTrust={async () => { await window.mira.projects.trust(current.path, true); await window.mira.map.restart(current.path); const q = { ...current, trusted: true }; setCurrent(q); setProjects((l) => l.map((x) => (x.id === q.id ? q : x))); say('Project trusted') }}
+        onTrust={() => trustProject(current)}
         onGitInit={async () => { if (await window.mira.projects.gitInit(current.path)) { const q = { ...current, git: true }; setCurrent(q); setProjects((l) => l.map((x) => (x.id === q.id ? q : x))); say('Git repository created') } }} />
     </>
   )
@@ -974,7 +994,9 @@ export function App() {
                       onNeeds={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && t.status !== 'needs') window.mira.agentNeeds(id) }}
                       onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
                       previous={t.prev} onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => t.agent || t.live ? addTurn(t.key, x) : undefined}
-                      onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))} /></div></div>}
+                      onMode={(m) => setTabs((l) => l.map((y) => (y.key === t.key && y.mode !== m ? { ...y, mode: m } : y)))}
+                      perms={t.agent || t.live ? { mode: t.mode, yolo: t.yolo, modes: (AGENT_MODES[(t.agent || t.live)!] ?? []).filter((m) => m !== 'yolo' || !st?.lockYolo), relaunch: t.agent && !t.remote ? (m) => void restartIn(t, m) : undefined,
+                        trust: (() => { const p = projects.find((x) => x.id === t.projectId); return p && !p.trusted && t.agent && !t.remote ? () => void trustProject(p) : undefined })() } : undefined} /></div></div>}
               </div>
             )
           })}

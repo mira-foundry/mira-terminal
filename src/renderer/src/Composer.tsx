@@ -4,7 +4,7 @@
    (Claude's box, ChatGPT's pill for Codex, Gemini's box) and in the colours of Mira's theme.
    Files, screenshots and dictation are typed into the agent's input like a paste. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ChevronDown, LoaderCircle, Mic, Paperclip, Plus, ScanLine, Square, SquareTerminal } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, LoaderCircle, Mic, Paperclip, Plus, ScanLine, ShieldCheck, Square, SquareTerminal } from 'lucide-react'
 import { isMac } from './platform'
 import { useSettings } from './settings'
 import { keyLabel } from './voicekey'
@@ -12,6 +12,16 @@ import { keyLabel } from './voicekey'
 export type Span = { text: string; dim: boolean; tone?: 'warn' | 'bad' | 'ok' | 'accent' }
 export type InputView = { lines: Span[][]; caret: { line: number; col: number } | null; footer: Span[][] }
 export type Status = { model?: string; effort?: string; mode?: string }
+/* the permission modes, named as in Settings ; which ones each agent has (the flags of its command, see src/main/agents.ts) ;
+   and the ones it goes through with Shift+Tab, in the conversation itself */
+export const MODE_LABEL: Record<string, string> = { default: 'Ask first', edits: 'Accept edits', plan: 'Plan only', auto: 'Auto', yolo: 'Skip all prompts' }
+export const AGENT_MODES: Record<string, string[]> = {
+  claude: ['default', 'edits', 'plan', 'auto', 'yolo'], codex: ['default', 'edits', 'auto', 'yolo'], gemini: ['default', 'edits', 'yolo'],
+  cursor: ['default', 'yolo'], copilot: ['default', 'yolo'], grok: ['default', 'yolo'], antigravity: ['default', 'edits', 'plan', 'auto', 'yolo']
+}
+export const MODE_CYCLE: Record<string, string[]> = { claude: ['default', 'edits', 'plan', 'auto', 'yolo'], antigravity: ['default', 'edits', 'plan', 'auto'] }
+// one line of the permission button's menu ; hint : what picking it costs (the agent started again)
+export type ModeChoice = { key: string; label: string; hint?: string; /* shown, not to be picked yet */ off?: boolean }
 
 // a path as the agent reads it : inside the project as @relative/path, else the full path (quoted when it has spaces)
 const IMG = /\.(png|jpe?g|gif|webp)$/i
@@ -53,7 +63,7 @@ export function editKey(e: KeyboardEvent, optionAsMeta: boolean): string | null 
 
 const toneCls = (s: Span) => (s.tone === 'warn' ? 'text-warn' : s.tone === 'bad' ? 'text-bad' : s.tone === 'ok' ? 'text-ok' : s.tone === 'accent' ? 'text-text' : s.dim ? 'text-text-3' : 'text-text-2')
 /* the agent's footer, word for word (mode, warnings, context left, hints…), its left and right parts kept apart */
-function Footer({ lines }: { lines: Span[][] }) {
+function Footer({ lines, hide }: { lines: Span[][]; /* a part Mira's own buttons already show */ hide?: RegExp }) {
   return (
     <div className="flex flex-col gap-0.5 px-3 pt-1 pb-0.5 text-meta">
       {lines.map((l, i) => {
@@ -63,7 +73,8 @@ function Footer({ lines }: { lines: Span[][] }) {
           const bits = sp.text.split(/(\s{3,})/)
           bits.forEach((b, k) => { if (k % 2) parts.push([]); else if (b) parts[parts.length - 1].push({ ...sp, text: b }) })
         }
-        const kept = parts.filter((p) => p.length)
+        const kept = parts.filter((p) => p.length && !hide?.test(p.map((sp) => sp.text).join('').trim()))
+        if (!kept.length) return null
         return (
           <div key={i} className="flex min-h-4 items-center justify-between gap-4 whitespace-pre">
             {kept.map((p, k) => <span key={k} className="truncate">{p.map((sp, j) => <span key={j} className={toneCls(sp)}>{sp.text}</span>)}</span>)}
@@ -74,11 +85,16 @@ function Footer({ lines }: { lines: Span[][] }) {
   )
 }
 
-export function Composer({ agent, view, status, focused, showFooter, paste, keys, focusTerm, cwd, voice, onRaw }: {
+export function Composer({ agent, view, status, mode, modes, onMode, onTrust, focused, showFooter, paste, keys, focusTerm, cwd, voice, onRaw }: {
   agent: string; view: InputView | null; status: Status; focused: boolean; showFooter?: boolean; paste: (t: string) => void; keys: (seq: string) => void
   focusTerm: () => void; cwd?: string; voice: 'off' | 'listening' | 'working'; onRaw: () => void
+  // the permission mode in use, the ones that can be picked, and the pick
+  mode?: string; modes?: ModeChoice[]; onMode?: (key: string) => void
+  // some modes wait for the project to be trusted : the menu ends with the line that trusts it
+  onTrust?: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  const [modeMenu, setModeMenu] = useState(false)
   const st = useSettings()
   const voiceKey = keyLabel(st?.voiceKey)
   const [over, setOver] = useState(false)
@@ -252,6 +268,39 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
       {status.model}{status.effort && <span className="text-text-3">{status.effort}</span>}{pill && <ChevronDown size={13} />}
     </button>
   )
+  // the permissions, picked here instead of typed as a command or cycled with Shift+Tab
+  const perms = !!mode && !!modes?.length && (
+    <div className="relative shrink-0">
+      <button onClick={() => setModeMenu((m) => !m)} title="Change what the agent may do without asking" aria-haspopup="menu" aria-expanded={modeMenu}
+        className={`flex shrink-0 items-center gap-1 text-body ${pill ? 'h-8 rounded-full pr-2 pl-3 hover:bg-surface-3' : 'h-6 rounded-md px-2 hover:bg-surface-2'} ${mode === 'yolo' ? 'text-warn' : 'text-text-2 hover:text-text'} ${modeMenu ? (pill ? 'bg-surface-3' : 'bg-surface-2') : ''}`}>
+        {MODE_LABEL[mode] ?? mode}<ChevronDown size={13} />
+      </button>
+      {modeMenu && (
+        <div role="menu" onMouseLeave={() => setModeMenu(false)} className="absolute right-0 bottom-9 z-30 w-64 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-[var(--mira-shadow-float)]">
+          {modes.map((m) => (
+            <button key={m.key} role="menuitemradio" aria-checked={m.key === mode} disabled={m.off} onClick={() => { setModeMenu(false); onMode?.(m.key) }}
+              className="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-body text-text hover:bg-surface-3 disabled:opacity-50 disabled:hover:bg-transparent">
+              <span className="grid w-4 shrink-0 place-items-center text-text-2">{m.key === mode && <Check size={14} />}</span>
+              <span className="min-w-0 flex-1">
+                <span className={`block ${m.key === 'yolo' ? 'text-warn' : ''}`}>{m.label}</span>
+                {m.hint && <span className="block text-meta text-text-3">{m.hint}</span>}
+              </span>
+            </button>
+          ))}
+          {onTrust && <div className="my-1 border-t border-line" />}
+          {onTrust && (
+            <button role="menuitem" onClick={() => { setModeMenu(false); onTrust() }} title="Agents may then work without asking in this project, and its diagram runs its own checks (shell commands, network calls). Only for code you trust."
+              className="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-body text-text hover:bg-surface-3">
+              <span className="grid w-4 shrink-0 place-items-center text-text-2"><ShieldCheck size={14} /></span>
+              <span className="min-w-0 flex-1"><span className="block">Trust this project</span><span className="block text-meta text-text-3">Unlocks the modes that work without asking</span></span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+  // Antigravity ends its footer with its mode, model and effort ("auto · Gemini 4 Neon · high") : the buttons say it already
+  const said = agent === 'antigravity' && (perms || model) ? /^(?:(?:auto|plan|accept-edits)\s+·\s+)?\S.*\s+·\s+(?:none|low|medium|high|xhigh|max)$/ : undefined
   const drop = {
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } },
     onDragLeave: () => setOver(false),
@@ -264,17 +313,17 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
       <div className={`flex items-end gap-1 border bg-surface-2 ${gemini ? 'min-h-[52px] p-2.5' : 'min-h-[44px] p-1.5'} ${lines.length > 1 ? 'rounded-[26px]' : 'rounded-full'} ${over || focused ? 'border-line-strong' : 'border-line'}`}>
         {plus}
         <div className="flex min-w-0 flex-1 self-center px-1.5">{text}</div>
-        {model}
+        {perms}{model}
         {/* Gemini's app : the send button only shows once there is something to send */}
         {raw}{mic}{(!gemini || ready) && send}
       </div>
-      {showFooter && !!view?.footer.length && <Footer lines={view.footer} />}
+      {showFooter && !!view?.footer.length && <Footer lines={view.footer} hide={said} />}
     </div>
   )
 
   // Claude (and the others) : Claude's box, with the project, the model, its effort and the mode under it
   // the same margin under the box as on its sides, unless the line under it (the model, the mode) takes that place
-  const under = !!status.model || (!!showFooter && !!view?.footer.length)
+  const under = !!status.model || !!perms || (!!showFooter && !!view?.footer.length)
   return (
     <div className={`shrink-0 px-3 pt-2 ${under ? 'pb-1.5' : 'pb-3'}`} {...drop}>
       <div className={`rounded-xl border bg-surface-2 p-1.5 ${over || focused ? 'border-line-strong' : 'border-line'}`}>
@@ -287,8 +336,8 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
       </div>
       {under && (
         <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">{showFooter && !!view?.footer.length && <Footer lines={view.footer} />}</div>
-          {agent === 'claude' && model && <div className="shrink-0 pt-0.5 pr-1">{model}</div>}
+          <div className="min-w-0 flex-1">{showFooter && !!view?.footer.length && <Footer lines={view.footer} hide={said} />}</div>
+          {(perms || model) && <div className="flex shrink-0 items-center gap-1 pt-0.5 pr-1">{perms}{model}</div>}
         </div>
       )}
     </div>
@@ -311,6 +360,12 @@ export function statusOf(agent: string, t: string, tail: string): Status {
     // its footer : "GPT-6.2-Sol default · ~/project" (older versions : "model: gpt-5 high")
     const m = lastOf(t, /([A-Za-z][\w.-]*)\s+(default|minimal|low|medium|high|xhigh)\s+\S\s+[~/]/) ?? lastOf(t, /model:\s+([\w.-]+)(?:\s+(minimal|low|medium|high|xhigh))?/)
     return { model: m?.[1], effort: m?.[2] && m[2] !== 'default' ? cap(m[2]) : undefined }
+  }
+  if (agent === 'antigravity') {
+    // at the right of its footer : "auto · Gemini 4 Neon · high" ; no mode named there : it asks first
+    const m = lastOf(tail, /(?:\b(auto|plan|accept-edits)\s+·\s+)?((?:\S+ )*?\S+)\s+·\s+(none|low|medium|high|xhigh|max)\s*$/m)
+    if (!m) return {}
+    return { model: m[2], effort: cap(m[3]), mode: m[1] === 'auto' ? 'Auto' : m[1] === 'plan' ? 'Plan' : m[1] === 'accept-edits' ? 'Accept edits' : 'Ask' }
   }
   if (agent === 'gemini') {
     // its footer names the model in use, in its own words : "Auto (Gemini 3)", "Auto", or a model id
