@@ -8,9 +8,11 @@ import { ensureStructureMap } from './structure'
 import { startAnalysis } from './analyse'
 import { noLinks } from './safepath'
 
-// trusted: the user agreed to let this project run its own code through Mira (map checks, automatic diagram), for this path, until they turn it off
+// trusted: this project may run its own code through Mira (map checks, automatic diagram) and its agents may work without asking,
+// for this path, until the user turns it off. The user's own work starts trusted, a repository cloned from elsewhere does not (see isClone)
 // folder : the sidebar folder it is filed in, if any
-export type Project = { id: string; name: string; path: string; addedAt: number; openedAt: number; trusted?: boolean; folder?: string }
+// rule : the "own work starts trusted" rule has been applied to it (once : what the user sets afterwards is kept)
+export type Project = { id: string; name: string; path: string; addedAt: number; openedAt: number; trusted?: boolean; folder?: string; rule?: 1 }
 // the sidebar's folders, in their order ; open : its projects are shown
 export type ProjectFolder = { id: string; name: string; open: boolean }
 
@@ -25,7 +27,7 @@ export function loadFolders(): ProjectFolder[] {
 
 function load(): Project[] {
   try {
-    // a project is trusted only once the user said so: a missing flag means not trusted
+    // a missing flag means not trusted
     return JSON.parse(readFileSync(file(), 'utf8')) as Project[]
   } catch { return [] }
 }
@@ -43,14 +45,38 @@ function idOf(path: string): string {
   return 'p' + (h >>> 0).toString(36)
 }
 
-export function addProject(path: string): Project {
+/* Whether a folder is a repository cloned from somewhere else : git writes "clone: from <url>" as the first line of HEAD's log.
+   A folder with no repository, or one started on this computer (git init, pushed since or not), is the user's own work.
+   A repository whose log cannot be read (a worktree, a log emptied) counts as a clone as soon as it names a remote */
+export function isClone(path: string): boolean {
+  const git = join(path, '.git')
+  if (!existsSync(git)) return false
+  try { return /\tclone: from /.test(readFileSync(join(git, 'logs', 'HEAD'), 'utf8').split('\n', 1)[0]) } catch { /* no log of its own */ }
+  try { return /^\s*\[remote\s/m.test(readFileSync(join(git, 'config'), 'utf8')) } catch { return true }
+}
+
+// trusted : left out, the folder decides (the user's own work is trusted, a clone is not)
+export function addProject(path: string, trusted?: boolean): Project {
   const list = load()
   const found = list.find((p) => p.path === path)
   const now = Date.now()
   if (found) { found.openedAt = now; save(list); return found }
-  const p: Project = { id: idOf(path), name: basename(path), path, addedAt: now, openedAt: now, trusted: false }
+  const p: Project = { id: idOf(path), name: basename(path), path, addedAt: now, openedAt: now, trusted: trusted ?? !isClone(path), rule: 1 }
   save([p, ...list])
   return p
+}
+
+/* The projects added before that rule all started untrusted : it is applied to them once, when Mira starts. One the user
+   turns off afterwards (Settings, Privacy and security) stays off */
+function applyTrustRule(): void {
+  const list = load()
+  if (list.every((p) => p.rule)) return
+  for (const p of list) {
+    if (p.rule) continue
+    if (!p.trusted && existsSync(p.path) && !isClone(p.path)) p.trusted = true
+    p.rule = 1
+  }
+  save(list)
 }
 
 export function isGit(path: string): boolean { return existsSync(join(path, '.git')) }
@@ -118,6 +144,7 @@ export function projectIcon(root: string): string {
 }
 
 export function registerProjects(): void {
+  applyTrustRule()
   ipcMain.handle('projects:icon', (_e, path: string) => (typeof path === 'string' && isKnown(path) ? projectIcon(path) : ''))
   // the git branch a folder of a known project is on (empty outside git)
   ipcMain.handle('projects:branch', (_e, dir: string) => {
@@ -157,7 +184,8 @@ export function registerProjects(): void {
     if (existsSync(dest)) return { error: `A folder named ${name} already exists here` }
     const res = await run('git', ['clone', '--progress', clean, dest], r.filePaths[0], (l) => e.sender.send('projects:cloneProgress', l))
     if (res.code !== 0) return { error: res.out.split('\n').filter(Boolean).pop() || 'Clone failed' }
-    const p = addProject(dest)
+    // someone else's code until the user says otherwise
+    const p = addProject(dest, false)
     ensureStructureMap(p.path)
     void startAnalysis(p.path, true)
     return { ...p, git: true }
@@ -172,7 +200,7 @@ export function registerProjects(): void {
     if (existsSync(dest)) return { error: `A folder named ${basename(dest)} already exists here` }
     try { mkdirSync(dest, { recursive: true }) } catch (x) { return { error: (x as Error).message } }
     await run('git', ['init'], dest)
-    const p = addProject(dest)
+    const p = addProject(dest, true)
     ensureStructureMap(p.path)
     void startAnalysis(p.path, true)
     return { ...p, git: isGit(p.path) }
