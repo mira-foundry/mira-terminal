@@ -3,7 +3,7 @@ import { writeWhole } from './atomic'
 import { app, dialog, ipcMain, BrowserWindow } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { ensureStructureMap } from './structure'
 import { startAnalysis } from './analyse'
 import { noLinks } from './safepath'
@@ -45,17 +45,21 @@ function idOf(path: string): string {
   return 'p' + (h >>> 0).toString(36)
 }
 
-/* Whether a folder is a repository cloned from somewhere else : git writes "clone: from <url>" as the first line of HEAD's log.
-   A folder with no repository, or one started on this computer (git init, pushed since or not), is the user's own work.
-   A repository whose log cannot be read (a worktree, a log emptied) counts as a clone as soon as it names a remote */
+/* Whether a folder may be someone else's code : anything Mira cannot tell to be the user's own work. Trust lets a project run
+   its own commands (the diagram's checks) and lets agents work in it without asking, so a doubt counts as someone else's.
+   The user's own work is a repository started on this computer : git writes "clone: from <url>" as the first line of HEAD's
+   log for a cloned one, and nothing of the kind for git init. Everything else is not trusted by itself (one click trusts it) :
+   - a folder with no repository : an archive downloaded and opened looks exactly like that ;
+   - a folder macOS marked as downloaded (com.apple.quarantine), whatever it holds, a .git made to look local included ;
+   - a repository whose log cannot be read (a worktree, a log emptied). */
 export function isClone(path: string): boolean {
   const git = join(path, '.git')
-  if (!existsSync(git)) return false
-  try { return /\tclone: from /.test(readFileSync(join(git, 'logs', 'HEAD'), 'utf8').split('\n', 1)[0]) } catch { /* no log of its own */ }
-  try { return /^\s*\[remote\s/m.test(readFileSync(join(git, 'config'), 'utf8')) } catch { return true }
+  if (!existsSync(git)) return true
+  if (process.platform === 'darwin') { try { execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { stdio: 'ignore', timeout: 3000 }); return true } catch { /* not marked as downloaded */ } }
+  try { return /\tclone: from /.test(readFileSync(join(git, 'logs', 'HEAD'), 'utf8').split('\n', 1)[0]) } catch { return true }
 }
 
-// trusted : left out, the folder decides (the user's own work is trusted, a clone is not)
+// trusted : left out, the folder decides (a repository started on this computer is trusted, anything else is not)
 export function addProject(path: string, trusted?: boolean): Project {
   const list = load()
   const found = list.find((p) => p.path === path)
