@@ -1,5 +1,6 @@
 /* The bar over an agent that works in its own copy of the project (a git worktree, src/main/copies.ts) : its branch, what it
    would bring to the main branch, the last word from Mira (copy updated, conflict), and Merge or Delete. */
+import { every } from './every'
 import { useEffect, useState } from 'react'
 import { GitBranch } from 'lucide-react'
 
@@ -14,9 +15,9 @@ export function CopyBar({ cwd, onGone }: { cwd: string; onGone: () => void }) {
   useEffect(() => {
     load()
     void window.mira.copies.follow(cwd)
-    const t = setInterval(load, 5000)
+    const stop = every(load, 5000)
     const off = window.mira.copies.onEvent((e) => { if (e.cwd === cwd) { setWord({ text: e.text, bad: e.kind === 'conflict', ask: e.kind === 'ready' }); load() } })
-    return () => { clearInterval(t); off() }
+    return () => { stop(); off() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cwd])
   if (!s) return null

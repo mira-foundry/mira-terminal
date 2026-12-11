@@ -18,6 +18,8 @@
      onData(cb(id, data)) / onExit(cb(id)) / onSessions(cb())   events ; each returns a function that stops listening
      tasks(project) / moveTask(project, id, status)              the project's task board (optional)
      icon(path)                     the project's own icon as a data: URL, or '' (optional)
+     theme()                        { vars, light } the look chosen in Mira, which the phone takes (optional : else the phone's own)
+     usage()                        what the machine, Mira and each terminal use now (usage.mjs) (optional)
    Every request carries the pairing token ; without it the server answers nothing but the page itself. */
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -73,14 +75,16 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
     return a.length === b.length && timingSafeEqual(a, b)
   }
   const tokenOf = (req, url) => (req.headers.authorization ?? '').replace(/^Bearer /, '') || url.searchParams.get('t') || ''
-  const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)) }
+  const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(body)) }
   const readBody = (req) => new Promise((resolve) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 1e5) req.destroy() }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')) } catch { resolve({}) } }) })
 
   const server = createServer(async (req, res) => {
     // reached on a public address : nothing, not even the page (see privateIp)
     // and from a private address : a cloud server's public IP reaches it on a private one (NAT), so both ends are checked
     if (!privateIp(req.socket.localAddress) || !privateIp(req.socket.remoteAddress)) { req.socket.destroy(); return }
-    const url = new URL(req.url ?? '/', 'http://x')
+    // an address that cannot be read (//, a broken escape) : answered as wrong, the server goes on
+    let url
+    try { url = new URL(req.url ?? '/', 'http://x') } catch { res.writeHead(400); res.end(); return }
     const path = url.pathname
     // the app itself : public, it holds nothing (the data needs the token)
     if (req.method === 'GET' && !path.startsWith('/api/')) {
@@ -89,12 +93,15 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
       else { let p = '/index.html'; try { if (path !== '/') p = decodeURIComponent(path) } catch { /* a broken address : the app */ } file = resolve(webDir, '.' + p) }
       // only the app's own files : nothing outside its folder
       if (!file || (!path.startsWith('/vendor/') && !file.startsWith(resolve(webDir) + sep)) || !existsSync(file)) { res.writeHead(404); res.end(); return }
-      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' })
-      res.end(readFileSync(file)); return
+      // a file only : a folder of the app (/agents) is not one
+      let body
+      try { body = readFileSync(file) } catch { res.writeHead(404); res.end(); return }
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' })
+      res.end(body); return
     }
     if (!ok(tokenOf(req, url))) { json(res, 401, { error: 'Pair this phone again: scan the QR code in Mira' }); return }
     try {
-      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks, working: working() })
+      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks, working: working(), theme: adapter.theme ? adapter.theme() : null, usage: !!adapter.usage })
       if (req.method === 'POST' && path === '/api/sessions') { const b = await readBody(req); return json(res, 200, { id: await adapter.create({ project: String(b.project ?? ''), agent: String(b.agent ?? '') }) }) }
       // an agent's conversation, for the chat view ; v : the version the phone has, answered with same when nothing is new
       if (req.method === 'GET' && path === '/api/chat') {
@@ -111,6 +118,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
         const v = `${data.length}:${h}:${size?.cols ?? 0}x${size?.rows ?? 0}`
         return json(res, 200, v === url.searchParams.get('v') ? { v, same: true } : { v, cols: size?.cols ?? 100, rows: size?.rows ?? 32, data })
       }
+      if (req.method === 'GET' && path === '/api/usage' && adapter.usage) return json(res, 200, await adapter.usage())
       if (req.method === 'GET' && path === '/api/icon') return json(res, 200, { icon: adapter.icon ? String(adapter.icon(url.searchParams.get('path') ?? '') || '') : '' })
       if (req.method === 'GET' && path === '/api/tasks' && adapter.tasks) return json(res, 200, { tasks: adapter.tasks(url.searchParams.get('project') ?? '') })
       if (req.method === 'POST' && path === '/api/tasks/move' && adapter.moveTask) { const b = await readBody(req); return json(res, 200, { ok: adapter.moveTask(String(b.project), String(b.id), String(b.status)) }) }
@@ -134,26 +142,30 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
   server.on('upgrade', (req, socket, head) => {
     if (!privateIp(socket.localAddress) || !privateIp(socket.remoteAddress)) { socket.destroy(); return }
-    const url = new URL(req.url ?? '/', 'http://x')
+    let url
+    try { url = new URL(req.url ?? '/', 'http://x') } catch { socket.destroy(); return }
     if (url.pathname !== '/ws' || !ok(url.searchParams.get('t'))) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
   })
   wss.on('connection', (ws) => {
-    let current = null
+    // watching : the phone shows the terminal itself (it gave its size) ; in the conversation view it reads /api/chat or
+    // /api/screen and needs none of the terminal's output : nothing is sent, which spares its data plan
+    let current = null, watching = false, sized = false
     const send = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)) }
-    const offData = adapter.onData((id, data) => { if (id === current) send({ t: 'data', id, data }) })
+    const offData = adapter.onData((id, data) => { if (id === current && watching) send({ t: 'data', id, data }) })
     const offExit = adapter.onExit((id) => { send({ t: 'exit', id }); if (id === current) current = null })
     const offList = adapter.onSessions(() => send({ t: 'sessions', list: adapter.sessions() }))
-    const leave = () => { if (current) { try { adapter.release(current) } catch { /* gone */ } current = null } }
+    // the computer takes its own size back only if this phone had changed it
+    const leave = () => { if (current && sized) { try { adapter.release(current) } catch { /* gone */ } } current = null; watching = false; sized = false }
     ws.on('message', (raw) => {
       let m; try { m = JSON.parse(String(raw)) } catch { return }
       if (m.t === 'attach' && typeof m.id === 'string') {
         if (current && current !== m.id) leave()
         current = m.id
-        if (m.cols > 1 && m.rows > 1) adapter.resize(m.id, m.cols | 0, m.rows | 0)
-        send({ t: 'snapshot', id: m.id, data: adapter.snapshot(m.id) ?? '' })
+        watching = m.cols > 1 && m.rows > 1
+        if (watching) { adapter.resize(m.id, m.cols | 0, m.rows | 0); sized = true; send({ t: 'snapshot', id: m.id, data: adapter.snapshot(m.id) ?? '' }) }
       } else if (m.t === 'input' && m.id === current && typeof m.data === 'string') adapter.write(m.id, m.data)
-      else if (m.t === 'resize' && m.id === current && m.cols > 1 && m.rows > 1) adapter.resize(m.id, m.cols | 0, m.rows | 0)
+      else if (m.t === 'resize' && m.id === current && m.cols > 1 && m.rows > 1) { adapter.resize(m.id, m.cols | 0, m.rows | 0); sized = true }
       else if (m.t === 'detach') leave()
     })
     // a socket that stops answering is closed (a phone that went to sleep)

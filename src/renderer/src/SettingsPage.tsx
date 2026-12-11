@@ -824,7 +824,7 @@ function AgentAccounts({ agent, label, onRun }: { agent: string; label: string; 
         <div key={a.id} className="flex min-h-12 items-center gap-3 border-t border-line py-2.5">
           <div className="min-w-0 flex-1">
             <div className="truncate text-body text-text">{(a.email && (hideEmail ? maskEmail(a.email) : a.email)) || (a.signedIn ? 'Signed in' : 'Sign-in not finished')}</div>
-            <div className="text-meta text-text-3">{[a.system ? 'This Mac' : 'Extra account', a.plan].filter(Boolean).join(', ')}</div>
+            <div className="text-meta text-text-3">{[a.system ? `This ${COMPUTER}` : 'Extra account', a.plan].filter(Boolean).join(', ')}</div>
             {a.same && <div className="mt-0.5 text-meta text-warn">Same account as the one above: your browser was still signed in to it. Remove this one, sign out of {label === 'Codex' ? 'ChatGPT' : 'Claude'} in your browser (or use a private window), then Add account again.</div>}
           </div>
           {asking === a.id ? (
@@ -891,7 +891,7 @@ function PhoneSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<t
             </ol>
           </div>
         )}
-        {s.phoneAccess && L('phoneReset', 'New pairing code', 'Anyone with the code can use your agents. A new one signs out the phones paired before.', <SecondaryButton onClick={() => void window.mira.remote.reset()}>Reset</SecondaryButton>)}
+        {s.phoneAccess && L('phoneReset', 'New pairing code', 'Anyone with the code can use your agents. A new one signs out the phones paired before.', <ConfirmButton label="Reset" onConfirm={() => void window.mira.remote.reset()} />)}
       </Card>
       <Card title="Servers" hint="A small server you rent runs your agents while this computer is closed. Mira sets it up over SSH." id="servers" flash={flash}>
         {servers.length > 0 && <div className="py-2">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => window.dispatchEvent(new CustomEvent('mira-manage-server', { detail: { id: x.id, name: x.name } }))} />)}</div>}

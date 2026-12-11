@@ -10,6 +10,7 @@ import QRCode from 'qrcode'
 import { startRemote, newToken, addresses } from '../../remote/core.mjs'
 import { listTasks, moveTask } from '../../remote/tasks.mjs'
 import { readChat, CHAT_AGENTS } from '../../remote/transcripts.mjs'
+import { measure } from '../../remote/usage.mjs'
 import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
 import { listProjects, loadFolders, projectIcon } from './projects'
@@ -31,6 +32,8 @@ const vendor = () => {
 // an agent in its own copy of a project (copies.ts) works in a folder kept with Mira's data : it still belongs to that project
 const inProject = (cwd: string, path: string) => cwd === path || cwd.startsWith(path + sep) || cwd.startsWith(copiesHome(path) + sep)
 const projectOf = (cwd: string) => listProjects().find((p) => inProject(cwd, p.path))
+// the look chosen in Mira (theme, tint), as the window draws it : the phone takes the same (appearance.ts sends it)
+let look: { vars: Record<string, string>; light: boolean } | null = null
 const labelOf = (agent?: string) => AGENTS.find((a) => a.id === agent)?.label ?? 'Terminal'
 
 // each project's own icon, looked for once in a while (it walks the folder)
@@ -75,6 +78,8 @@ const adapter = {
   onData: (cb: (id: string, data: string) => void) => listenTerminals.data(cb),
   onExit: (cb: (id: string) => void) => listenTerminals.exit(cb),
   onSessions: (cb: () => void) => listenTerminals.list(cb),
+  theme: () => look,
+  usage: () => measure(process.pid, allTerminals()),
   tasks: (project: string) => (listProjects().some((p) => p.path === project) ? listTasks(project) : []),
   moveTask: (project: string, id: string, status: string) => listProjects().some((p) => p.path === project) && moveTask(project, id, status)
 }
@@ -103,6 +108,12 @@ export function registerRemote(): void {
     const s = getSettings()
     const urls = running ? await Promise.all(addresses(running.port).map(async (u: { kind: string; name: string; url: string }) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.phoneToken}`, { margin: 1, width: 360 }) }))) : []
     return { on: !!running, port: s.phonePort, error: lastError, urls, phones: running?.clients() ?? 0 }
+  })
+  // the look of the window, each time it changes ; only token names and short values are kept
+  ipcMain.on('remote:theme', (_e, t: { vars?: unknown; light?: unknown }) => {
+    if (!t || typeof t.vars !== 'object' || !t.vars) return
+    const vars = Object.fromEntries(Object.entries(t.vars as Record<string, unknown>).filter(([k, v]) => /^[a-z0-9-]{1,40}$/.test(k) && typeof v === 'string' && v.length < 200 && !/[;{}]/.test(v)) as [string, string][])
+    look = { vars, light: t.light === true }
   })
   // a new token : every phone paired before must scan again
   ipcMain.handle('remote:reset', () => { applySettings({ phoneToken: newToken() }); return true })

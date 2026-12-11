@@ -138,9 +138,10 @@ ALWAYS_SKIP = {"node_modules", ".git", "dist", ".next", ".nuxt", ".venv", "venv"
 
 def list_files() -> list[str]:
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, timeout=20)
+        # -z and quotePath off : names with accents or spaces come as they are (git quotes them otherwise, and they were dropped)
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "ls-files", "-z", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
         if r.returncode == 0:
-            files = [f for f in r.stdout.splitlines() if f]
+            files = [f for f in r.stdout.split("\0") if f]
         else:
             raise OSError
     except (OSError, subprocess.SubprocessError):

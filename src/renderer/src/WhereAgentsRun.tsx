@@ -1,6 +1,7 @@
 /* Where your agents run : a pill in the status bar (this Mac, with a phone, or a server) and its panel. One line per
    choice : keep this computer awake, use Mira from a phone, run agents on a server. The same pieces show in
    Settings › Phone & servers. */
+import { every } from './every'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Cloud, Coffee, Laptop, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
 import type { Settings } from '../../preload'
@@ -8,19 +9,25 @@ import { isMac } from './platform'
 
 type Info = Awaited<ReturnType<typeof window.mira.remote.info>>
 export type Srv = Awaited<ReturnType<typeof window.mira.servers.list>>[number]
-export type Usage = { memory: number; disk: number; cpu: number }
+export type Usage = { memory: number; disk: number; cpu: number; memUsed?: number; memTotal?: number }
 export const COMPUTER = isMac ? 'Mac' : 'computer'
 
-// how full a server is : its busiest resource, green, then orange from 75 %, red from 90 %
+// how full a server is : its busiest resource, orange from 75 %, red from 90 % (the whole status bar item takes the colour)
 const fullest = (u: Usage) => Math.max(u.memory, u.disk, u.cpu)
-const tint = (p: number) => (p >= 90 ? 'bg-bad' : p >= 75 ? 'bg-warn' : 'bg-ok')
-export const usageText = (u: Usage) => `Memory ${u.memory}% · Disk ${u.disk}% · Processors ${u.cpu}%`
+export const usageLevel = (u?: Usage) => (!u ? '' : fullest(u) >= 90 ? 'bad' : fullest(u) >= 75 ? 'warn' : '')
+// whole class names, so Tailwind finds them
+const TEXT = { bad: 'text-bad', warn: 'text-warn', '': '' } as const
+const FILL = { bad: 'bg-bad', warn: 'bg-warn', '': 'bg-text-2' } as const
+const gb = (b: number) => { const g = b / 2 ** 30; return g >= 10 || Number.isInteger(Math.round(g * 10) / 10) ? String(Math.round(g)) : g.toFixed(1) }
+const memText = (u: Usage) => (u.memUsed && u.memTotal ? `${gb(u.memUsed)} / ${gb(u.memTotal)} GB` : `${u.memory}%`)
+export const usageText = (u: Usage) => `Memory ${u.memUsed && u.memTotal ? `${gb(u.memUsed)} of ${gb(u.memTotal)} GB (${u.memory}%)` : `${u.memory}%`} · Disk ${u.disk}% · Processors ${u.cpu}%`
 export function Gauge({ u, wide }: { u: Usage; wide?: boolean }) {
-  const p = fullest(u)
+  // the memory used on the total : what fills first on a server
+  const l = usageLevel(u)
   return (
-    <span className="flex items-center gap-1.5" title={usageText(u)}>
-      <span className={`${wide ? 'w-14' : 'w-8'} h-1 overflow-hidden rounded-full bg-surface-3`}><span className={`block h-full rounded-full ${tint(p)}`} style={{ width: `${p}%` }} /></span>
-      <span className={`tnum ${p >= 90 ? 'text-bad' : p >= 75 ? 'text-warn' : ''}`}>{p}%</span>
+    <span className={`flex items-center gap-1.5 ${TEXT[l]}`} title={usageText(u)}>
+      <span className={`${wide ? 'w-14' : 'w-10'} h-1 overflow-hidden rounded-full bg-surface-3`}><span className={`block h-full rounded-full ${FILL[l]}`} style={{ width: `${u.memory}%` }} /></span>
+      <span className="tnum">{memText(u)}</span>
     </span>
   )
 }
@@ -46,14 +53,14 @@ export function useServers(fast: boolean) {
       await Promise.all(l.map(async (x) => { next[x.id] = await window.mira.servers.status(x.id) }))
       setState(next)
     }
-    void load(); const t = setInterval(() => void load(), 60000); return () => clearInterval(t)
+    void load(); return every(() => void load(), 60000)
   }, [fast, tick])
   const running = servers.filter((x) => state[x.id] === 'running').map((x) => x.id).join(',')
   useEffect(() => {
     if (!running) return
     const read = () => void Promise.all(running.split(',').map(async (id) => [id, await window.mira.servers.usage(id)] as const))
       .then((l) => setUsage((u) => { const n = { ...u }; for (const [id, v] of l) if (v) n[id] = v; return n }))
-    read(); const t = setInterval(read, fast ? 5000 : 15000); return () => clearInterval(t)
+    read(); return every(read, fast ? 5000 : 15000)
   }, [running, fast])
   return { servers, state, usage, reload: () => setTick((t) => t + 1) }
 }
@@ -100,8 +107,7 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
     const load = () => void window.mira.remote.info().then(setInfo)
     load()
     if (!st?.phoneAccess && !open) return
-    const t = setInterval(load, open ? 3000 : 8000)
-    return () => clearInterval(t)
+    return every(load, open ? 3000 : 8000)
   }, [st?.phoneAccess, st?.phonePort, st?.phoneToken, open])
   useEffect(() => {
     if (!open) { setCodes(false); return }
@@ -119,9 +125,9 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
 
   return (
     <div ref={box} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className={`flex items-center gap-1.5 hover:text-text ${open ? 'text-text' : ''}`}
+      <button onClick={() => setOpen((o) => !o)} className={`flex items-center gap-1.5 ${up && usageLevel(usage[up.id]) ? TEXT[usageLevel(usage[up.id])] : `hover:text-text ${open ? 'text-text' : ''}`}`}
         title={up ? `Your agents can run on ${up.name}, a server that keeps working while this ${COMPUTER} is closed.` : `Your agents run on this ${COMPUTER}: they stop when it sleeps or is closed.`}>
-        {up ? <Cloud size={12} className="text-ok" /> : <Laptop size={12} />}{label}
+        {up ? <Cloud size={12} className={usageLevel(usage[up.id]) ? '' : 'text-ok'} /> : <Laptop size={12} />}{label}
         {up && usage[up.id] && <Gauge u={usage[up.id]} />}
       </button>
       {open && (

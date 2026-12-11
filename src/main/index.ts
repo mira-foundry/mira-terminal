@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell
 import { trackWindow } from './windows'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { registerTerminals, killAllTerminals, openTerminals, killTerminalsOf } from './terminals'
+import { registerTerminals, killAllTerminals, openTerminals, killTerminalsOf, terminalsOf } from './terminals'
 import { registerProjects } from './projects'
 import { registerAnalysis, stopAnalyses } from './analyse'
 import { registerMapServer, stopMapServer, cleanupMapServer } from './mapserver'
@@ -63,6 +63,13 @@ export function createWindow(): BrowserWindow {
   })
   trackWindow(win)
   const wcId = win.webContents.id
+  // a window closed with terminals still running takes them with it : asked first, as when quitting (same setting)
+  win.on('close', (e) => {
+    const n = terminalsOf(wcId)
+    if (quitting || isUpdating() || !getSettings().confirmQuit || !n) return
+    const r = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Close', 'Cancel'], defaultId: 0, cancelId: 1, message: 'Close this window?', detail: `${n} terminal${n === 1 ? ' is' : 's are'} still running in it. They will be closed.` })
+    if (r !== 0) e.preventDefault()
+  })
   win.on('closed', () => killTerminalsOf(wcId))
   // in full screen the window buttons are gone : the page moves its title bar to the left
   win.on('enter-full-screen', () => win.webContents.send('app:menu', 'fullscreen-on'))

@@ -78,13 +78,36 @@
         </div>
         ${closed || !g.sessions.length ? '' : `<div class="tree">${g.sessions.map((s, i) => `
           <div class="tw ${i === g.sessions.length - 1 ? 'last' : ''}"><i class="vl"></i><i class="el"></i>
-            <button class="trow ${s.id === current ? 'on' : ''} ${busy(s.id) ? 'work' : ''}" data-id="${esc(s.id)}">${ic(s.agent)}<span class="nm">${esc(AGENT[s.agent] || 'Terminal')}</span></button>
+            <button class="trow ${s.id === current ? 'on' : ''} ${busy(s.id) ? 'work' : ''}" data-id="${esc(s.id)}">${ic(s.agent)}<span class="nm">${esc(AGENT[s.agent] || 'Terminal')}</span>${useOf(s.id)}</button>
           </div>`).join('')}</div>`}
       </div>`
     }).join('') : '<div class="empty">No projects yet</div>'
   }
+  /* ---------- what the machine uses : its processors, memory and disk, then Mira and each terminal (while the sidebar is open) ---------- */
+  let usage = null, useTimer = null
+  const size = (b) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${Math.round(b / 2 ** 20)} MB`)
+  const useOf = (id) => { const u = usage?.terminals?.[id]; return u ? `<span class="tuse">${size(u.mem)}${u.cpu ? ` · ${u.cpu} %` : ''}</span>` : '' }
+  const bar = (label, pct, note) => `<div class="ubar"><div class="ul"><span>${label}</span><span>${esc(note)}</span></div><div class="track"><i class="${pct > 95 ? 'bad' : pct > 85 ? 'warn' : ''}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></div></div>`
+  function drawUse() {
+    const u = usage; $('use').hidden = !u
+    if (!u) return
+    const pct = (x) => (x.total ? Math.round((100 * x.used) / x.total) : 0)
+    $('use').innerHTML = `<div class="use-t">Usage on ${esc(state.name)}</div>
+      ${bar('Processors', u.cpu, `${u.cpu} %`)}
+      ${bar('Memory', pct(u.memory), `${size(u.memory.used)} of ${size(u.memory.total)}`)}
+      ${u.disk.total ? bar('Disk', pct(u.disk), `${size(u.disk.used)} of ${size(u.disk.total)}`) : ''}
+      ${u.mira ? `<div class="urow"><span>Mira</span><span>${size(u.mira.mem)} · ${u.mira.cpu} %</span></div>` : ''}
+      ${Object.keys(u.terminals).length ? `<div class="urow"><span>Terminals</span><span>${size(Object.values(u.terminals).reduce((a, t) => a + t.mem, 0))} · ${Object.values(u.terminals).reduce((a, t) => a + t.cpu, 0)} %</span></div>` : ''}`
+  }
+  async function readUse(first) {
+    clearTimeout(useTimer)
+    if (!state.usage || drawer.hidden || document.hidden) return
+    try { usage = await api('/api/usage'); drawUse(); drawSide() } catch { /* offline : next time */ }
+    // the processors are measured between two readings : the second comes soon
+    useTimer = setTimeout(() => readUse(false), first ? 1000 : 3000)
+  }
   const drawer = $('drawer')
-  function openSide() { drawSide(); drawer.hidden = false; requestAnimationFrame(() => drawer.classList.add('open')) }
+  function openSide() { drawSide(); drawer.hidden = false; requestAnimationFrame(() => drawer.classList.add('open')); readUse(true) }
   function closeSide() { drawer.classList.remove('open'); setTimeout(() => { if (!drawer.classList.contains('open')) drawer.hidden = true }, 220) }
   $('menu').onclick = openSide
   $('shade').onclick = closeSide
@@ -186,17 +209,43 @@
   async function load() {
     try {
       state = await api('/api/state'); working = new Set(state.working || [])
+      look(state.theme)
       if (current && !session()) current = null
       drawSide(); drawMain()
     } catch (e) { if (e.message !== 'unpaired') { online = false; drawSide() } }
   }
 
+  /* ---------- the look : the theme and tint chosen in Mira, else (a rented server) the phone's own light or dark ---------- */
+  let lookKey
+  function look(t) {
+    const key = JSON.stringify(t || null)
+    if (key === lookKey) return
+    lookKey = key
+    const root = document.documentElement
+    for (const k of [...root.style]) if (k.startsWith('--mira-')) root.style.removeProperty(k)
+    root.classList.toggle('themed', !!t)
+    for (const [k, v] of Object.entries(t?.vars || {})) root.style.setProperty(`--mira-${k}`, v)
+    root.style.colorScheme = t ? (t.light ? 'light' : 'dark') : ''
+    paint()
+  }
+  // a plain colour from any CSS colour (a tint is a color-mix) : the browser's bar and the terminal need one
+  const plain = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = x.getImageData(0, 0, 1, 1).data; return `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}` }
+  function paint() {
+    const body = getComputedStyle(document.body), bg = plain(body.backgroundColor), fg = plain(body.color)
+    document.querySelector('meta[name=theme-color]').content = bg
+    try { term.options.theme = { ...term.options.theme, background: bg, foreground: fg, cursor: fg } } catch { /* the terminal is not made yet : it is painted when it is */ }
+  }
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', paint)
+
   /* ---------- the terminal ---------- */
   const css = getComputedStyle(document.documentElement)
   const term = new Terminal({ fontFamily: css.getPropertyValue('--mira-font-code').trim() || 'Menlo, monospace', fontSize: 12, lineHeight: 1.15, cursorBlink: false, scrollback: 5000, allowProposedApi: true, theme: { background: css.getPropertyValue('--mira-bg').trim() || '#000' } })
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit)
+  paint()
   let opened = false, ws = null, queue = []
-  const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); else queue.push(m) }
+  // typed while the connection is away : kept a few seconds only (an Enter or an Esc sent a minute late would land on another question)
+  const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); else queue.push({ m, at: Date.now() }) }
+  let wait = 1500
   // the terminal view sizes the agent's terminal to the phone ; the conversation view leaves it as it is on the computer
   function attach() {
     const s = session(); if (!s) return
@@ -207,7 +256,8 @@
   }
   function connect() {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?t=${encodeURIComponent(token)}`)
-    ws.onopen = () => { online = true; drawSide(); attach(); for (const m of queue.splice(0)) ws.send(JSON.stringify(m)) }
+    // back : the list of sessions is read again (it may have changed while away)
+    ws.onopen = () => { online = true; wait = 1500; load(); attach(); for (const q of queue.splice(0)) if (Date.now() - q.at < 5000) ws.send(JSON.stringify(q.m)) }
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data)
       if (m.t === 'snapshot' && m.id === current && opened) { term.reset(); term.write(m.data) }
@@ -216,7 +266,8 @@
       else if (m.t === 'sessions') { state.sessions = m.list; if (current && !session()) current = null; drawSide(); drawMain() }
       else if (m.t === 'working') { const was = busy(current); working = new Set(m.ids); drawSide(); drawHead(); if (was !== busy(current)) { pollSoon(); drawThread() } }
     }
-    ws.onclose = () => { online = false; drawSide(); setTimeout(connect, 1500) }
+    // tried again a little later each time (up to 15 s), and no more once this phone is unpaired
+    ws.onclose = () => { online = false; drawSide(); if (!localStorage.getItem('mira-token')) return; setTimeout(connect, wait); wait = Math.min(15000, wait * 1.6) }
   }
   let resizing
   const refit = () => { const s = session(); if (!s || viewOf(s) !== 'term' || !opened) return; clearTimeout(resizing); resizing = setTimeout(() => { fit.fit(); send({ t: 'resize', id: s.id, cols: term.cols, rows: term.rows }) }, 120) }

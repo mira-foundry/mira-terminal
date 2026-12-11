@@ -98,7 +98,7 @@ const mira = {
     sendProject: (id: string, path: string) => ipcRenderer.invoke('servers:sendProject', id, path) as Promise<{ command?: string; error?: string }>,
     details: (id: string) => ipcRenderer.invoke('servers:details', id) as Promise<{ error?: string; plain?: boolean; remote?: boolean; machine?: { cpus: number; load: number; memTotal: number; memAvailable: number; diskTotal: number; diskFree: number; agentsMem: number; sessions: number }; projects?: { path: string; name: string; bytes: number }[]; agents?: Record<string, boolean> }>,
     localSizes: () => ipcRenderer.invoke('servers:localSizes') as Promise<Record<string, number>>,
-    usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number } | null>,
+    usage: (id: string) => ipcRenderer.invoke('servers:usage', id) as Promise<{ memory: number; disk: number; cpu: number; memUsed?: number; memTotal?: number } | null>,
     removeProject: (id: string, path: string) => ipcRenderer.invoke('servers:removeProject', id, path) as Promise<boolean>,
     // an address, or the ssh command a provider shows ; need: 'password' asks for it (used once, to add this computer's key) ; pubkey : the key to add at the provider when the server takes keys only
     // remote : shown in Remote projects (added from there) ; from the phone page it is not. replace : the id of the pod this new pod takes the place of
@@ -121,7 +121,9 @@ const mira = {
   // the phone : the addresses this computer serves Mira on, each with its QR code, and a new pairing code
   remote: {
     info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string }[]; phones: number }>,
-    reset: () => ipcRenderer.invoke('remote:reset') as Promise<boolean>
+    reset: () => ipcRenderer.invoke('remote:reset') as Promise<boolean>,
+    // the look of the window (theme, tint), which the phone takes
+    theme: (vars: Record<string, string>, light: boolean) => ipcRenderer.send('remote:theme', { vars, light })
   },
   voice: {
     models: () => ipcRenderer.invoke('voice:models') as Promise<{ id: string; label: string; detail: string; quality: string; mb: number; installed: boolean; recommended?: boolean }[]>,
@@ -224,8 +226,9 @@ const mira = {
     ipcRenderer.on('accounts:switched', h)
     return () => { ipcRenderer.off('accounts:switched', h) }
   },
-  onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done') => void) => {
-    const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done') => fn(pty, kind)
+  // idle : a tab said to work went silent, its turn is over without a word (src/main/agentevents.ts)
+  onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done' | 'idle') => void) => {
+    const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done' | 'idle') => fn(pty, kind)
     ipcRenderer.on('agent:event', h)
     return () => { ipcRenderer.off('agent:event', h) }
   },

@@ -17,6 +17,7 @@ import QRCode from 'qrcode'
 import { startRemote, newToken, addresses } from './core.mjs'
 import { listTasks, moveTask } from './tasks.mjs'
 import { readChat, CHAT_AGENTS } from './transcripts.mjs'
+import { measure } from './usage.mjs'
 import { randomUUID } from 'node:crypto'
 
 const DIR = join(homedir(), '.mira-serve'), CONF = join(DIR, 'config.json')
@@ -51,7 +52,7 @@ if (cmd === 'reset') { conf.token = newToken(); save(conf); console.log('New pai
 if (cmd === 'pair') { await printQr(); process.exit(0) }
 // for the Mira app (Add a server, Manage) : the addresses, the pairing code, the agents, and what the machine has room for
 if (cmd === 'info') {
-  const { execSync } = await import('node:child_process')
+  const { execSync, execFileSync } = await import('node:child_process')
   const { statfsSync } = await import('node:fs')
   const { cpus, totalmem, freemem, loadavg } = await import('node:os')
   const has = (c) => { try { execSync(`bash -lc 'command -v ${c}'`, { stdio: 'ignore' }); return true } catch { return false } }
@@ -67,7 +68,7 @@ if (cmd === 'info') {
   for (let grew = true; grew;) { grew = false; for (const t of tree) if (under.has(t.ppid) && !under.has(t.pid)) { under.add(t.pid); grew = true } }
   const agentsMem = tree.filter((t) => under.has(t.pid) && !servers.includes(t.pid)).reduce((a, t) => a + t.rss, 0)
   const sessions = tree.filter((t) => servers.includes(t.ppid)).length
-  const projects = conf.projects.filter((p) => existsSync(p)).map((p) => ({ path: p, name: basename(p), bytes: Number((sh(`du -sk ${JSON.stringify(p)}`).match(/^(\d+)/) ?? [])[1] ?? 0) * 1024 }))
+  const projects = conf.projects.filter((p) => existsSync(p)).map((p) => ({ path: p, name: basename(p), bytes: Number(((() => { try { return execFileSync('du', ['-sk', p], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } })().match(/^(\d+)/) ?? [])[1] ?? 0) * 1024 }))
   console.log(JSON.stringify({
     name: hostname(), port, token: conf.token, urls: addresses(port), projects,
     agents: { claude: has('claude'), codex: has('codex'), gemini: has('gemini'), cursor: has('cursor-agent'), copilot: has('copilot'), grok: has('grok'), antigravity: has('agy') },
@@ -84,7 +85,7 @@ if (cmd === 'usage') {
   let disk = 0
   try { const f = statfsSync(homedir()); disk = 1 - f.bavail / f.blocks } catch { /* unknown */ }
   const pct = (x) => Math.max(0, Math.min(100, Math.round(x * 100)))
-  console.log(JSON.stringify({ memory: pct(1 - avail / totalmem()), disk: pct(disk), cpu: pct(loadavg()[0] / cpus().length) }))
+  console.log(JSON.stringify({ memUsed: totalmem() - avail, memTotal: totalmem(), memory: pct(1 - avail / totalmem()), disk: pct(disk), cpu: pct(loadavg()[0] / cpus().length) }))
   process.exit(0)
 }
 // a project taken off the server : out of the list, and its folder deleted if asked (only inside ~/projects)
@@ -115,6 +116,8 @@ function projects() {
   return list.map((p) => ({ name: basename(p), path: p }))
 }
 
+// what a session printed lately : kept as the pieces it came in, joined only when a phone reads it or when it holds twice what is kept
+const joined = (s) => { if (s.parts.length > 1 || s.len > KEEP) { const all = s.parts.join('').slice(-KEEP); s.parts = [all]; s.len = all.length } return s.parts[0] ?? '' }
 const sessions = new Map()
 let seq = 0
 const listeners = { data: new Set(), exit: new Set(), list: new Set() }
@@ -127,7 +130,7 @@ const adapter = {
   agents: () => AGENTS.map(({ id, label }) => ({ id, label })),
   sessions: () => [...sessions].map(([id, s]) => ({ id, agent: s.agent, cwd: s.cwd, title: s.title, chat: s.agent !== 'shell', screen: !CHAT_AGENTS.includes(s.agent) })),
   chat: (id) => { const s = sessions.get(id); return s && CHAT_AGENTS.includes(s.agent) ? readChat({ key: id, agent: s.agent, cwd: s.cwd, session: s.session, startedAt: s.startedAt }) : null },
-  snapshot: (id) => sessions.get(id)?.out ?? '',
+  snapshot: (id) => { const s = sessions.get(id); return s ? joined(s) : '' },
   size: (id) => { const p = sessions.get(id)?.proc; return p ? { cols: p.cols, rows: p.rows } : null },
   write: (id, data) => sessions.get(id)?.proc.write(data),
   resize: (id, cols, rows) => { const s = sessions.get(id); if (s) try { s.proc.resize(cols, rows) } catch { /* exited */ } },
@@ -140,15 +143,16 @@ const adapter = {
     const args = a.run ? ['-l', '-c', `${a.run}${session ? ` --session-id ${session}` : ''}; exec ${SHELL} -l`] : ['-l']
     const proc = pty.spawn(SHELL, args, { name: 'xterm-256color', cols: 100, rows: 32, cwd, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal' } })
     const id = `s${++seq}`
-    const s = { proc, agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, out: '', startedAt: Date.now(), session }
+    const s = { proc, agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, parts: [], len: 0, startedAt: Date.now(), session }
     sessions.set(id, s)
-    proc.onData((d) => { s.out = (s.out + d).slice(-KEEP); emit('data', id, d) })
+    proc.onData((d) => { s.parts.push(d); s.len += d.length; if (s.len > KEEP * 2) joined(s); emit('data', id, d) })
     proc.onExit(() => { sessions.delete(id); emit('exit', id); emit('list') })
     emit('list')
     return id
   },
   onData: on('data'), onExit: on('exit'), onSessions: on('list'),
-  tasks: (project) => listTasks(project),
+  usage: () => measure(process.pid, [...sessions].map(([id, s]) => ({ id, pid: s.proc.pid }))),
+  tasks: (project) => (projects().some((p) => p.path === project) ? listTasks(project) : []),
   moveTask: (project, id, status) => projects().some((p) => p.path === project) && moveTask(project, id, status)
 }
 
@@ -160,5 +164,8 @@ try {
 } catch (e) {
   console.error(e?.code === 'EADDRINUSE' ? `Port ${port} is taken: start with --port <another>` : String(e?.message ?? e)); process.exit(1)
 }
+// one request or one session going wrong must not end the others : every agent here runs under this process
+process.on('uncaughtException', (e) => console.error('mira-serve:', e?.stack ?? e))
+process.on('unhandledRejection', (e) => console.error('mira-serve:', e?.stack ?? e))
 const stop = () => { for (const s of sessions.values()) try { s.proc.kill() } catch { /* gone */ } process.exit(0) }
 process.on('SIGINT', stop); process.on('SIGTERM', stop)

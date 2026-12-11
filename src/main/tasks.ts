@@ -98,6 +98,16 @@ export const boardServerSpec = (agent: string, root?: string) => ({
   env: { ELECTRON_RUN_AS_NODE: '1' }
 })
 
+/* a board file that cannot be read (edited by hand, a git conflict left in it) reads as an empty board : before anything is
+   written over it, it is kept beside as tasks.unreadable.json, so its tasks can be taken back */
+function keepUnreadable(root: string): void {
+  let text = ''
+  try { text = readFileSync(file(root), 'utf8') } catch { return }
+  if (!text.trim()) return
+  try { if (Array.isArray(JSON.parse(text).tasks)) return } catch { /* kept below */ }
+  const kept = join(root, '.miraterminal', 'tasks.unreadable.json')
+  try { if (noLinks(root, kept)) writeFileSync(kept, text) } catch { /* the disk is full or read-only : the write below fails too */ }
+}
 let writing = 0
 function write(root: string, f: File): void {
   // written whole then renamed : an agent reading at the same time never sees half a file
@@ -105,6 +115,7 @@ function write(root: string, f: File): void {
   // never through a link a cloned repository put there (see safepath.ts)
   if (!noLinks(root, tmp) || !noLinks(root, file(root))) throw new Error('The project folder .miraterminal holds links to files outside the project')
   mkdirSync(join(root, '.miraterminal'), { recursive: true })
+  keepUnreadable(root)
   writing = Date.now()
   writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n')
   renameSync(tmp, file(root))
@@ -196,9 +207,12 @@ const tidied = new Map<string, number>()
 function pushedMain(root: string): { sha: string; at: number } | null {
   if (!isGit(root)) return null
   const git = (...a: string[]) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-C', root, ...a], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  // the user's own commits only : a teammate's push says nothing about the tasks waiting for review here
+  const me = (() => { try { return git('config', 'user.email') } catch { return '' } })()
+  const mine = me ? ['-F', `--author=${me}`] : []
   for (const ref of [(() => { try { return git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD') } catch { return '' } })(), 'origin/main', 'origin/master']) {
     if (!ref) continue
-    try { const [sha, ct] = git('log', '-1', '--format=%h %ct', ref, '--').split(' '); if (sha && Number(ct)) return { sha, at: Number(ct) * 1000 } } catch { /* no such branch */ }
+    try { const [sha, ct] = git('log', '-1', ...mine, '--format=%h %ct', ref, '--').split(' '); if (sha && Number(ct)) return { sha, at: Number(ct) * 1000 } } catch { /* no such branch */ }
   }
   return null
 }
