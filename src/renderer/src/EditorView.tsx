@@ -65,11 +65,33 @@ export function EditorView({ file, active, onDirty }: { file: string; active: bo
   const st = useSettings()
   const timer = useRef<number>(0)
 
-  const save = async () => {
+  // what stands in the way of a save : the file changed on disk since it was read (an agent wrote it), or the write failed
+  const [notice, setNotice] = useState<'changed' | 'failed'>()
+
+  /* saved only over the text that was read : a file an agent changed meanwhile is not written over without a word */
+  const save = async (force = false) => {
     const e = ed.current; if (!e) return
     const text = e.getValue()
     if (text === saved.current) return
-    if (await window.mira.files.write(file, text)) { saved.current = text; onDirty(false) }
+    if (!force) {
+      const now = await window.mira.files.read(file).catch(() => null)
+      if (now && now.text !== undefined && now.text !== saved.current && now.text !== text) { setNotice('changed'); return }
+    }
+    if (await window.mira.files.write(file, text).catch(() => false)) { saved.current = text; onDirty(false); setNotice(undefined) }
+    else setNotice('failed')
+  }
+  /* the file as it is on disk now : taken when nothing was typed here (or when asked), the cursor kept where it was */
+  const reload = async (asked = false) => {
+    const e = ed.current; if (!e) return
+    if (!asked && e.getValue() !== saved.current) return
+    const now = await window.mira.files.read(file).catch(() => null)
+    if (!now || now.text === undefined || !ed.current) return
+    if (!asked && (now.text === saved.current || e.getValue() !== saved.current)) return
+    const view = e.saveViewState()
+    saved.current = now.text
+    e.setValue(now.text)
+    if (view) e.restoreViewState(view)
+    onDirty(false); setNotice(undefined)
   }
 
   useEffect(() => {
@@ -102,10 +124,26 @@ export function EditorView({ file, active, onDirty }: { file: string; active: bo
 
   useEffect(() => { ed.current?.updateOptions(options(st)) }, [st])
   useEffect(() => { if (active) setTimeout(() => { ed.current?.layout(); ed.current?.focus() }, 0) }, [active])
+  // back on this tab or on Mira : what an agent wrote meanwhile is shown
+  useEffect(() => {
+    if (!active) return
+    void reload()
+    const back = () => void reload()
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, file])
 
   return (
     <div className="absolute inset-0" style={{ visibility: active ? 'visible' : 'hidden' }}>
       {error ? <div className="grid h-full place-items-center text-body text-text-3">{error}</div> : <div ref={host} className="absolute inset-0" />}
+      {notice && (
+        <div role="alert" className="absolute inset-x-0 top-0 z-10 flex h-9 items-center gap-2 border-b border-line-strong bg-surface-2 px-3 text-meta text-text-2">
+          <span className="min-w-0 flex-1 truncate">{notice === 'changed' ? 'This file changed on disk since you opened it (an agent may have written it). Nothing was saved.' : 'This file could not be saved.'}</span>
+          {notice === 'changed' && <button onClick={() => void reload(true)} className="h-6 rounded-xs px-2 hover:bg-surface-3 hover:text-text">Load the file from disk</button>}
+          <button onClick={() => void save(true)} className="h-6 rounded-xs px-2 hover:bg-surface-3 hover:text-text">{notice === 'changed' ? 'Save mine over it' : 'Try again'}</button>
+        </div>
+      )}
     </div>
   )
 }

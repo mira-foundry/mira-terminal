@@ -19,7 +19,7 @@ export function AddServer({ remote, onClose, onAdded }: { remote?: boolean; onCl
   const [pubkey, setPubkey] = useState('')
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc) }, [onClose])
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }; window.addEventListener('keydown', esc, true); return () => window.removeEventListener('keydown', esc, true) }, [onClose])
 
   const ready = !!address.trim() && (!who || !!password) && !busy
   const connect = async () => {

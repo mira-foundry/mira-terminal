@@ -34,7 +34,8 @@ async function copiesOf(root: string): Promise<Copy[]> {
   const out: Copy[] = []
   for (const block of r.out.split(/\n\n+/)) {
     const path = /^worktree (.+)$/m.exec(block)?.[1], branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
-    if (path && branch && inside(path, copiesHome(root)) && existsSync(path)) out.push({ cwd: path, branch, base: base ?? 'main', root })
+    // the branch the copy was made from, kept with it : the project's folder may be on another one today
+    if (path && branch && inside(path, copiesHome(root)) && existsSync(path)) out.push({ cwd: path, branch, base: (await git(root, ['config', '--get', `branch.${branch}.mira-base`])).out || base || 'main', root })
   }
   return out
 }
@@ -71,6 +72,7 @@ async function prepare(root: string, agent: string): Promise<Copy | null> {
   const cwd = join(dir, `${name}-${n}`), branch = `mira/${name}-${n}`
   const r = await git(root, ['worktree', 'add', '-b', branch, cwd, base])
   if (!r.ok) return null
+  await git(root, ['config', `branch.${branch}.mira-base`, base])
   try { for (const f of readdirSync(root)) if (/^\.env(\..+)?$/.test(f) && !existsSync(join(cwd, f))) copyFileSync(join(root, f), join(cwd, f)) } catch { /* no .env : nothing to bring */ }
   follow(root)
   return { cwd, branch, base, root }
@@ -110,7 +112,7 @@ const contains = async (cwd: string, sha: string, ref = 'HEAD') => (await git(cw
 const subject = async (cwd: string, sha: string) => (await git(cwd, ['log', '-1', '--format=%h %s', sha])).out
 
 /* the main branch moved : every copy of the project takes its new commits, and the project's folder takes a push made from a copy */
-const tried = new Map<string, string>()
+const tried = new Map<string, Set<string>>()
 const running = new Set<string>()
 async function sync(root: string): Promise<void> {
   if (running.has(root)) return
@@ -126,13 +128,17 @@ async function sync(root: string): Promise<void> {
     }
     const head = await tip(root, base)
     for (const c of await copiesOf(root)) {
+      // made from another branch than the one this folder is on now : left alone
+      if (c.base !== base) continue
+      // a merge already under way there (the agent is resolving one) is the agent's : Mira starts none over it
+      if ((await git(c.cwd, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok) continue
       for (const sha of [...new Set([head, remote].filter(Boolean))]) {
         if (await contains(c.cwd, sha)) continue
         // a merge that failed is not tried again for the same commit : the agent was told once
-        if (tried.get(c.cwd) === sha) continue
+        if (tried.get(c.cwd)?.has(sha)) continue
         const r = await git(c.cwd, ['merge', '--no-edit', '-m', `Merge the latest ${base} into ${c.branch} (Mira)`, sha])
         if (r.ok) { tried.delete(c.cwd); notify(c.cwd, `${base} moved and your copy is up to date with it (${await subject(c.cwd, sha)}).`, 'updated'); continue }
-        tried.set(c.cwd, sha)
+        tried.set(c.cwd, (tried.get(c.cwd) ?? new Set()).add(sha))
         const merging = (await git(c.cwd, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok
         if (merging) {
           const files = (await git(c.cwd, ['diff', '--name-only', '--diff-filter=U'])).out.split('\n').filter(Boolean)
@@ -148,10 +154,14 @@ async function sync(root: string): Promise<void> {
 
 /* a project with copies is watched : its branches (git's refs) change when a copy merges, commits or pushes */
 const watched = new Map<string, { w: FSWatcher[]; poll: NodeJS.Timeout }>()
+const following = new Set<string>()
 async function follow(root: string): Promise<void> {
-  if (watched.has(root)) return
+  if (watched.has(root) || following.has(root)) return
+  // several tabs restored at once ask together : one follows
+  following.add(root)
   const common = await git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  if (!common.ok) return
+  following.delete(root)
+  if (!common.ok || watched.has(root)) return
   let t: NodeJS.Timeout | undefined
   const soon = () => { clearTimeout(t); t = setTimeout(() => void sync(root), 700) }
   const w: FSWatcher[] = []
@@ -189,6 +199,8 @@ async function merge(cwd: string): Promise<{ ok: boolean; message: string }> {
   if (!c) return { ok: false, message: 'This folder is not a copy any more.' }
   if ((await git(c.cwd, ['status', '--porcelain'])).out) return { ok: false, message: 'Some changes are not committed yet: ask the agent to commit them first.' }
   if ((await baseOf(c.root)) !== c.base) return { ok: false, message: `The project's folder is not on ${c.base} any more.` }
+  // a merge already under way in the project's folder is not Mira's to abort
+  if ((await git(c.root, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok) return { ok: false, message: `A merge is already under way in the project's folder: finish it or abort it first.` }
   const r = await git(c.root, ['merge', '--no-edit', '-m', `Merge ${c.branch} (Mira)`, c.branch])
   if (r.ok) { notify(c.cwd, `Your work was merged into ${c.base}.`, 'merged'); notify(c.root, `The work of the copy ${c.branch} was merged into ${c.base}, in this folder.`, 'updated'); void sync(c.root); return { ok: true, message: `Merged into ${c.base}.` } }
   if ((await git(c.root, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])).ok) {

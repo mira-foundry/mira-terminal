@@ -1,4 +1,5 @@
 /* Projects: list kept in the app's data folder, adding a folder, cloning a repository, git init */
+import { writeWhole } from './atomic'
 import { app, dialog, ipcMain, BrowserWindow } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
@@ -34,7 +35,7 @@ export const isKnown = (path: string): boolean => load().some((p) => p.path === 
 export function isTrusted(path: string): boolean { return !!load().find((p) => p.path === path)?.trusted }
 function save(list: Project[]): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
-  writeFileSync(file(), JSON.stringify(list, null, 1))
+  writeWhole(file(), JSON.stringify(list, null, 1))
 }
 function idOf(path: string): string {
   let h = 0

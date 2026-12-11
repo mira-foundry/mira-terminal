@@ -166,6 +166,16 @@ img.pic { width: calc(var(--gap) * 2.25); height: calc(var(--gap) * 2.25); borde
 .fold-name { display: flex; align-items: center; gap: calc(var(--gap) * 1.25); height: calc(var(--tap) * .8); padding: 0 var(--gap); color: var(--mira-text-2); }
 .sp.filed { margin-left: calc(var(--gap) * 1.5); }
 .empty { padding: var(--gap); color: var(--mira-text-3); }
+/* what the machine, Mira and each terminal use : at the foot of the sidebar, and on each terminal's row */
+.tuse { margin-left: auto; padding-left: var(--gap); flex: none; color: var(--mira-text-3); font-size: var(--mira-meta-size); font-variant-numeric: tabular-nums; }
+.use { display: flex; flex-direction: column; gap: var(--gap); padding: var(--pad) var(--pad) var(--gap); border-top: 1px solid var(--mira-line); font-size: var(--mira-meta-size); line-height: var(--mira-meta-line); }
+.use-t { color: var(--mira-text-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ul, .urow { display: flex; justify-content: space-between; gap: var(--gap); color: var(--mira-text-3); font-variant-numeric: tabular-nums; }
+.ul span:first-child, .urow span:first-child { color: var(--mira-text-2); }
+.track { height: calc(var(--gap) * .5); margin-top: calc(var(--gap) * .5); border-radius: 999px; background: var(--mira-surface-3); overflow: hidden; }
+.track i { display: block; height: 100%; border-radius: inherit; background: var(--mira-text-2); transition: width .3s ease-out; }
+.track i.warn { background: var(--mira-warn); }
+.track i.bad { background: var(--mira-bad); }
 
 /* the sheet, from the bottom */
 .sheet { position: fixed; inset: 0; z-index: 6; display: flex; flex-direction: column; justify-content: flex-end; }

@@ -1,7 +1,8 @@
 /* System : session restore file, open a project in another app, launch at login, menu bar icon, global shortcut */
+import { writeWhole } from './atomic'
 import { app, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import { execFile } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { frontWindow, isMainWindow } from './windows'
 import { getSettings, whenSaved, type Settings } from './settings'
@@ -47,7 +48,7 @@ export function registerSystem(create: () => void): void {
   newWindow = create
   // only the main window restores and saves the session : the other windows start empty
   ipcMain.handle('session:load', (e) => { if (!isMainWindow(e.sender.id)) return null; try { return JSON.parse(readFileSync(sessionFile(), 'utf8')) } catch { return null } })
-  ipcMain.handle('session:store', (e, state: unknown) => { if (!isMainWindow(e.sender.id)) return false; try { writeFileSync(sessionFile(), JSON.stringify(state).slice(0, 2_000_000)); return true } catch { return false } })
+  ipcMain.handle('session:store', (e, state: unknown) => { if (!isMainWindow(e.sender.id)) return false; try { const text = JSON.stringify(state); if (text.length > 2_000_000) return false; writeWhole(sessionFile(), text); return true } catch { return false } })
   // open a project folder in the app chosen in settings : only folders the user added
   ipcMain.handle('app:openIn', (_e, path: string) => {
     if (!isKnown(path)) return 'refused'

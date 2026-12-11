@@ -237,7 +237,12 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     let unkeep = () => {}
     const offData = window.mira.term.onData((tid, data) => { if (tid === id) term.write(data) })
     const offExit = window.mira.term.onExit((tid, code) => { if (tid === id) onExit?.(code) })
-    window.mira.term.create({ cwd, run, once: !!once, agent, cols: term.cols, rows: term.rows }).then((r) => {
+    window.mira.term.create({ cwd, run, once: !!once, agent, cols: term.cols, rows: term.rows }).catch((e: unknown) => {
+      // no terminal could be started (the folder is gone, no shell) : said in the tab instead of leaving it blank
+      term.write(`\r\nThis terminal could not start: ${String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}\r\n`)
+      return null
+    }).then((r) => {
+      if (!r) return
       if (!alive) { window.mira.term.kill(r.id); return }
       id = r.id; api.current!.id = r.id; onPty?.(r.id)
       unkeep = keepScreen(r.id, term)

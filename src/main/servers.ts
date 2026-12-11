@@ -3,6 +3,7 @@
    agents then run there in tmux. mira-serve (remote/), which keeps agents working while this computer is closed and lets
    a phone drive them, is set up afterwards, in a terminal tab you can see and answer. Every SSH call shares one
    connection (ControlMaster). Mira keeps no password. */
+import { writeWhole } from './atomic'
 import { app, ipcMain, safeStorage } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -22,7 +23,7 @@ import { isKnown, listProjects } from './projects'
 export type Server = { id: string; name: string; ssh: string; sshPort?: number; key?: string; token: string; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; remote?: boolean; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string; relayKey?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean }
 const file = () => join(app.getPath('userData'), 'servers.json')
 const load = (): Server[] => { try { return JSON.parse(readFileSync(file(), 'utf8')) as Server[] } catch { return [] } }
-const save = (l: Server[]) => writeFileSync(file(), JSON.stringify(l, null, 1), { mode: 0o600 })
+const save = (l: Server[]) => writeWhole(file(), JSON.stringify(l, null, 1), 0o600)
 export const listServers = (): Server[] => load()
 const shown = ({ token: _t, key: _k, ...s }: Server) => ({ ...s, pod: s.pod && { id: s.pod.id, relay: s.pod.relay } })
 
@@ -192,7 +193,7 @@ function pack(): Promise<{ archive: string; script: string }> {
   mkdirSync(dir, { recursive: true })
   const archive = join(dir, 'mira-serve.tgz'), script = join(dir, 'mira-install.sh')
   copyFileSync(join(remoteDir(), 'install.sh'), script)
-  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
+  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'usage.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
 }
 
 // when each pod's relay was last asked where the pod is
@@ -514,9 +515,18 @@ export function registerServers(): void {
   // the live gauge : how full the server is now, in percent (memory, disk, processors), light enough to ask often
   ipcMain.handle('servers:usage', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)
-    if (!s || s.plain) return null
-    const r = await sshRun(of(s), "bash -lc 'cd ~/mira-serve && node serve.mjs usage'", 12000)
-    try { return r.ok ? (JSON.parse(r.out.slice(r.out.indexOf('{'))) as { memory: number; disk: number; cpu: number }) : null } catch { return null }
+    if (!s) return null
+    // read from the system itself (Linux), on every server : one light command, nothing started there
+    {
+      const r = await sshRun(of(s), "cat /proc/meminfo /proc/loadavg; nproc; df -Pk ~ | tail -1", 12000)
+      if (!r.ok) return null
+      const num = (re: RegExp) => Number((r.out.match(re) ?? [])[1] ?? NaN)
+      const total = num(/MemTotal:\s+(\d+)/), avail = num(/MemAvailable:\s+(\d+)/), load1 = num(/^(\d+\.\d+) \d+\.\d+ \d+\.\d+/m), cpus = num(/^(\d+)\s*$/m)
+      const df = r.out.trim().split('\n').pop()?.trim().split(/\s+/) ?? []
+      const pct = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(100, Math.round(x * 100))) : 0)
+      if (!Number.isFinite(total)) return null
+      return { memUsed: (total - avail) * 1024, memTotal: total * 1024, memory: pct(1 - avail / total), disk: pct(Number(df[2]) / Number(df[1])), cpu: pct(load1 / (cpus || 1)) }
+    }
   })
   // what each project of this computer would take on a server : its files and history, without what is installed or built
   ipcMain.handle('servers:localSizes', async () => {
@@ -536,8 +546,10 @@ export function registerServers(): void {
     if (!s || typeof path !== 'string' || !isKnown(path)) return { error: 'Unknown server or project' }
     const url = await new Promise<string>((res) => execFile('git', ['-C', path, 'remote', 'get-url', 'origin'], (e, out) => res(e ? '' : String(out).trim())))
     if (!url) return { error: 'This project has no git remote to clone from. Push it to GitHub first.' }
+    // a remote written as an option or a helper (in the .git/config of a project taken from an archive) is not an address
+    if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(url)) return { error: 'This project\'s git remote is not an address Mira can clone from (https, ssh or git@).' }
     const name = basename(path).replace(/[^A-Za-z0-9._-]/g, '-')
-    const inner = `mkdir -p ~/projects && { [ -d ~/projects/${name} ] || git clone ${q(url)} ~/projects/${name}; } && cd ~/mira-serve && node serve.mjs add ~/projects/${name}`
+    const inner = `mkdir -p ~/projects && { [ -d ~/projects/${name} ] || git clone -- ${q(url)} ~/projects/${name}; } && cd ~/mira-serve && node serve.mjs add ~/projects/${name}`
     return { command: `ssh -t ${argsText(of(s))} ${s.ssh} ${q(`bash -lc ${q(inner)}`)}` }
   })
 }

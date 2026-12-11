@@ -25,12 +25,15 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   const [d, setD] = useState<Details | null>(null)
   const [local, setLocal] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState('')
+  // the project whose folder on the server is about to be deleted : asked first, work not pushed from there would be lost
+  const [ask, setAsk] = useState('')
+  const [failed, setFailed] = useState('')
   const [qr, setQr] = useState<{ kind: string; url: string; qr: string }[] | null>(null)
   const [forget, setForget] = useState(false)
   const terminal = async () => { const c = await window.mira.servers.shell(server.id); if (c) { onRun(c, server.name); onClose() } }
   const load = () => { setD(null); void window.mira.servers.details(server.id).then(setD) }
   useEffect(() => { load(); void window.mira.servers.localSizes().then(setLocal) }, [server.id])
-  useEffect(() => { const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc) }, [onClose])
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }; window.addEventListener('keydown', esc, true); return () => window.removeEventListener('keydown', esc, true) }, [onClose])
 
   /* a server Mira only reaches over SSH : mira-serve is set up in a terminal tab, and Mira looks every few seconds
      whether it ended, so nothing is left to click */
@@ -65,7 +68,8 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   const toggle = async (p: ProjectInfo) => {
     const there = onServer.get(p.name)
     setBusy(p.id)
-    if (there) { await window.mira.servers.removeProject(server.id, there.path); load() }
+    setAsk(''); setFailed('')
+    if (there) { const ok = await window.mira.servers.removeProject(server.id, there.path).catch(() => false); if (!ok) setFailed(p.id); load() }
     else { const r = await window.mira.servers.sendProject(server.id, p.path); if (r.command) onRun(r.command, `Sending ${p.name}`) }
     setBusy('')
   }
@@ -116,8 +120,14 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
               return (
                 <div key={p.id} className="flex h-11 items-center gap-3 border-t border-line px-3 first:border-t-0">
                   <span className="min-w-0 flex-1 truncate text-text">{p.name}</span>
-                  <span className="text-meta tnum text-text-3">{there ? `${size(there.bytes)} there` : local[p.path] ? size(local[p.path]) : ''}</span>
-                  <button disabled={!d || !!d.error || busy === p.id} onClick={() => void toggle(p)} role="switch" aria-checked={!!there} title={there ? 'Take it off the server (its folder there is deleted)' : 'Put it on the server (cloned from its git remote)'}
+                  {ask === p.id ? (
+                    <span className="flex shrink-0 items-center gap-1 text-meta text-text-2">
+                      Delete its folder on the server?
+                      <button onClick={() => void toggle(p)} className="h-6 rounded-xs bg-bad px-2 text-accent-text">Delete</button>
+                      <button autoFocus onClick={() => setAsk('')} className="h-6 rounded-xs px-2 hover:text-text">Cancel</button>
+                    </span>
+                  ) : <span className={`text-meta tnum ${failed === p.id ? 'text-bad' : 'text-text-3'}`}>{failed === p.id ? 'Could not be removed' : there ? `${size(there.bytes)} there` : local[p.path] ? size(local[p.path]) : ''}</span>}
+                  <button disabled={!d || !!d.error || busy === p.id} onClick={() => (there && ask !== p.id ? setAsk(p.id) : void toggle(p))} role="switch" aria-checked={!!there} title={there ? 'Take it off the server (its folder there is deleted)' : 'Put it on the server (cloned from its git remote)'}
                     className={`relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-40 ${there ? 'bg-accent' : 'bg-surface-3'}`}>
                     <span className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${there ? 'left-[16px] bg-accent-text' : 'left-0.5 bg-text-3'}`} />
                   </button>

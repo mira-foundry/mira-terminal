@@ -1,16 +1,15 @@
 /* Mira Terminal shell : projects on the left, panes of tabs (terminals, agents, notes, the map), status bar */
 import { isVoiceKey, keyLabel, parseKey } from './voicekey'
-import { WhereAgentsRun } from './WhereAgentsRun'
+import { COMPUTER, WhereAgentsRun } from './WhereAgentsRun'
 import { SideServers, RemoteIcon, remoteLabel } from './SideServers'
 import { AddServer } from './AddServer'
 import { ManageServer } from './ManageServer'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Smartphone, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
 import { TerminalView } from './TerminalView'
 import { CopyBar } from './CopyBar'
 import { exchange, type Exchange } from './peek'
 import { NoteView } from './NoteView'
-import { EditorView } from './EditorView'
 import { Explorer } from './Explorer'
 import { MapView, postToMap, fromMap } from './MapView'
 import { Welcome } from './Welcome'
@@ -33,12 +32,14 @@ import { startDictation, stopDictation, isRecording, dictatesInBox, voiceEvent }
 import { peek as peekScreen } from './peek'
 import type { ProjectFolder, ProjectInfo } from '../../preload'
 import { isMac, kbd, shortcut } from './platform'
+// the code editor (Monaco, most of the app's weight) comes when a file is first opened, not at every launch
+const EditorView = lazy(() => import('./EditorView').then((m) => ({ default: m.EditorView })))
 
 type Block = { id: string; label: string; color?: string; dir: string; kind?: string }
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 // agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
 const HOOKED_DONE = new Set(['claude', 'codex'])
-type TermTab = { key: number; title: string; gen?: number; move?: boolean; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; seen?: boolean
+type TermTab = { key: number; title: string; gen?: number; move?: boolean; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; quiet?: boolean; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
@@ -144,6 +145,8 @@ export function App() {
   useEffect(() => { const got = (u: { version: string } | null) => { setUpdate(u); if (u) setUpdateAsk(true) }; void window.mira.update.state().then(got); return window.mira.update.onState(got) }, [])
   const [voice, setVoice] = useState<'off' | 'listening' | 'working'>('off')
   const mru = useRef<number[]>([])
+  // the order of a ⌃Tab round, kept while Control is held
+  const cycle = useRef<number[] | null>(null)
   // back and forward : every place visited (project and tab), like a browser
   const hist = useRef<{ p: string | null; k: number }[]>([])
   const at = useRef(-1)
@@ -183,6 +186,8 @@ export function App() {
           const c = await window.mira.agents.command(t.agent!, root, { id: session, resume, mode: t.mode, copy: t.copy ? t.cwd : undefined })
           return { ...t, session, run: c?.command, yolo: c?.mode === 'yolo' }
         }))).filter((t): t is NonNullable<typeof t> => !!t)
+          // what was true when Mira closed is not any more : nothing works, waits or is unsaved in a tab that just reopened
+          .map((t) => ({ ...t, status: undefined, quiet: undefined, since: undefined, move: undefined, dirty: undefined, seen: undefined }))
         nextKey = Math.max(nextKey, ...back.map((t) => t.key + 1))
         const keys = new Set([MAP_KEY, ...back.map((t) => t.key)])
         const lays: Record<string, L.Layout> = {}
@@ -196,6 +201,10 @@ export function App() {
       restored.current = true
       // start on the last project, if so set
       if (s.startPage === 'last' && last) setCurrent(last)
+    }).catch((e) => {
+      // one call failing (a server that left, a copy gone) : Mira starts without the tabs, and saves the session again from here
+      console.warn('session not restored:', e)
+      restored.current = true
     })
   }, [])
 
@@ -489,9 +498,13 @@ export function App() {
       // ⌃Tab : the next tab, by recent use or by order (Settings, General)
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault()
-        const keys = [...(current ? [MAP_KEY] : []), ...visibleTabs.map((t) => t.key)]
+        // the tabs of the pane in front (the map lives in the right panel : it is not one of them)
+        const keys = visibleTabs.map((t) => t.key)
         if (keys.length < 2) return
-        const order = st?.tabOrder === 'fixed' ? keys : [...mru.current.filter((k) => keys.includes(k)), ...keys.filter((k) => !mru.current.includes(k))]
+        // by recent use, the order is taken at the first press and kept while Control is held : each press goes one further
+        // back, as in every app (without it, the second press came back to the first tab)
+        if (!cycle.current) cycle.current = st?.tabOrder === 'fixed' ? keys : [...mru.current.filter((k) => keys.includes(k)), ...keys.filter((k) => !mru.current.includes(k))]
+        const order = cycle.current.filter((k) => keys.includes(k))
         const i = order.indexOf(active)
         const next = order[(i + (e.shiftKey ? order.length - 1 : 1)) % order.length]
         if (next !== undefined) select(next)
@@ -500,6 +513,8 @@ export function App() {
       // ⌘ on macOS, Ctrl+Shift on Windows and Linux (see platform.ts)
       const { plain, shifted, alt, key } = shortcut(e)
       if (!plain && !shifted && !alt) return
+      // a dialog in front (Settings, a server) : the shortcuts that open, close or change the tabs behind it wait
+      if (settingsOpen || manage || addServer || closing) { if (plain && key === ',') e.preventDefault(); return }
       if (plain && (key === 'k' || key === 'p')) { e.preventDefault(); setPalette((v) => !v) }
       if (shifted && key === 'e' && current) { e.preventDefault(); void window.mira.settings.set({ rightPanel: st?.rightPanel === 'files' ? 'off' : 'files' }) }
       if (shifted && key === 'm' && current) { e.preventDefault(); void window.mira.settings.set({ rightPanel: st?.rightPanel === 'map' ? 'off' : 'map' }) }
@@ -514,8 +529,11 @@ export function App() {
       if (key === 'w' && active !== -1) { e.preventDefault(); closeTab(active) }
       if (key === '1' && current) { e.preventDefault(); showMap() }
     }
+    // Control let go : the tab reached is the most recent one, and the next ⌃Tab starts from it
+    const up = (e: KeyboardEvent) => { if (e.key === 'Control' && cycle.current) { cycle.current = null; if (active !== -1) mru.current = [active, ...mru.current.filter((x) => x !== active)].slice(0, 50) } }
     window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
+    window.addEventListener('keyup', up)
+    return () => { window.removeEventListener('keydown', k); window.removeEventListener('keyup', up) }
   })
 
   useEffect(() => {
@@ -537,7 +555,7 @@ export function App() {
       const tabOk = h.k === MAP_KEY ? !!proj : h.k === -1 || tabs.some((t) => t.key === h.k)
       if ((!h.p || proj) && tabOk) {
         at.current = i; jumping.current = true
-        setCurrent(proj ?? null); setPicked(null)
+        setCurrent(proj ?? null); setPicked(null); setPage(null)
         if (h.k !== -1) setLay((l) => L.selectTab(l, h.k), h.p ?? '-')
         return
       }
@@ -624,18 +642,25 @@ export function App() {
   }, [tabs, projects])
   // an account Mira put in use itself (one just added, the next one at the limit) : the same as one chosen by the user
   useEffect(() => window.mira.onAccountSwitched((agent) => window.dispatchEvent(new CustomEvent('mira:account', { detail: agent }))), [])
-  const agentEvent = (pty: string, kind: 'working' | 'needs' | 'done'): void => {
+  const agentEvent = (pty: string, kind: 'working' | 'needs' | 'done' | 'idle'): void => {
     const key = [...ptys.current.entries()].find(([, id]) => id === pty)?.[0]
     if (key == null) return
     const t = tabs.find((x) => x.key === key)
+    // a tab said to work that went silent : at rest, as seen, with no notification and nothing moved. quiet : this is not
+    // the turn's end, which is still heard if it comes
+    if (kind === 'idle') {
+      if (t?.status !== 'working') return
+      setTabs((x) => x.map((y) => (y.key === key ? { ...y, status: 'done', quiet: true, seen: true } : y)))
+      return
+    }
     // the same end told twice (its hook and its screen) : once is enough
-    if (kind === 'done' && t?.status === 'done') return
+    if (kind === 'done' && t?.status === 'done' && !t.quiet) return
     // the same wait told twice (its hook and its screen) : one notification
     if (kind === 'needs' && t?.status === 'needs') return
     if (kind === 'done') { const ex = exchange(pty); if (ex) addTurn(key, ex) }
     // an agent in its own copy finished : its work goes into the main branch (or Mira asks, see Settings)
     if (kind === 'done' && t?.copy && t.cwd) void window.mira.copies.finished(t.cwd)
-    setTabs((x) => x.map((y) => (y.key === key ? { ...y, status: kind, seen: kind === 'working' || (key === active && document.hasFocus()), since: kind === 'working' ? (y.status === 'working' && y.since ? y.since : Date.now()) : y.since } : y)))
+    setTabs((x) => x.map((y) => (y.key === key ? { ...y, status: kind, quiet: undefined, seen: kind === 'working' || (key === active && document.hasFocus()), since: kind === 'working' ? (y.status === 'working' && y.since ? y.since : Date.now()) : y.since } : y)))
     // an agent working on a task finished its turn : the task waits for your review
     const tt = tabs.find((y) => y.key === key)
     const proj = projects.find((p) => p.id === tt?.projectId)
@@ -667,6 +692,12 @@ export function App() {
   }, [tabs])
   // looking at a tab clears its "done"
   useEffect(() => { setTabs((x) => x.map((y) => (y.key === active && y.status && !y.seen ? { ...y, seen: true } : y))) }, [active])
+  // and so does coming back to Mira with that tab in front
+  useEffect(() => {
+    const back = () => setTabs((x) => (x.some((y) => y.key === active && y.status && !y.seen) ? x.map((y) => (y.key === active && y.status && !y.seen ? { ...y, seen: true } : y)) : x))
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [active])
   // the Dock shows how many agents wait for you or finished unseen
   const waiting = tabs.filter((t) => t.status === 'needs' || (t.status === 'done' && !t.seen)).length
   useEffect(() => { void window.mira.badge(st?.dockBadge === false ? 0 : waiting) }, [waiting, st?.dockBadge])
@@ -678,7 +709,7 @@ export function App() {
     return () => clearTimeout(t)
   }, [tabs, layouts, current?.id])
   // recently used tabs, for ⌃Tab
-  useEffect(() => { if (active !== -1) mru.current = [active, ...mru.current.filter((k) => k !== active)].slice(0, 50) }, [active])
+  useEffect(() => { if (active !== -1 && !cycle.current) mru.current = [active, ...mru.current.filter((k) => k !== active)].slice(0, 50) }, [active])
   // the menu bar icon asks for a terminal or an agent
   useEffect(() => window.mira.onMenu((a) => {
     if (a === 'terminal') addTerm()
@@ -937,9 +968,8 @@ export function App() {
             return (
               <div key={t.key} className="absolute overflow-hidden" onMouseDownCapture={() => p && setLay((l) => ({ ...l, focus: p.id }))}
                 style={r ? { ...css(r, stripH(r)), opacity: panes.length > 1 && p?.id !== lay.focus ? 'calc(1 - var(--mira-inactive-dim, 0))' : undefined } : { inset: 0, visibility: 'hidden', pointerEvents: 'none' }}>
-                {t.file ? <EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /> : t.note ? <NoteView file={t.note} active={!!r} /> : t.block ? <BlockPane tab={t} project={current} active={!!r} focus={!!r && p?.id === lay.focus} onPty={(id) => ptys.current.set(t.key, id)} onExit={() => doClose(t.key)}
-                      onPreviousClose={() => setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, prev: undefined } : y)))} onTurn={(x) => addTurn(t.key, x)} />
-                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView key={t.gen ?? 0} composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} remote={t.remote?.server} chat={t.remote?.agent?.startsWith('model:') ? { model: t.remote.agent.slice(6), label: remoteLabel(t.remote.agent) } : undefined} agent={t.agent} label={`${t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
+                {t.file ? <Suspense fallback={null}><EditorView file={t.file} active={!!r} onDirty={(d) => setTabs((x) => x.map((y) => (y.key === t.key && !!y.dirty !== d ? { ...y, dirty: d } : y)))} /></Suspense> : t.note ? <NoteView file={t.note} active={!!r} /> 
+                  : <div className="flex h-full flex-col">{t.copy && t.cwd && <CopyBar cwd={t.cwd} onGone={() => doClose(t.key)} />}<div className="relative min-h-0 flex-1"><TerminalView key={t.gen ?? 0} composer={t.agent || t.live ? { agent: (t.agent || t.live)!, placeholder: `Message ${AGENT_NAME[(t.agent || t.live)!] ?? 'the agent'}` } : undefined} cwd={t.cwd} run={t.run} once={!!t.done} remote={t.remote?.server} chat={t.remote?.agent?.startsWith('model:') ? { model: t.remote.agent.slice(6), label: remoteLabel(t.remote.agent) } : undefined} agent={t.agent} label={`${t.block ? t.block.label : t.title}${current ? `  ${current.name}` : ''}`} active={!!r} focus={!!r && p?.id === lay.focus} onTitle={(s) => !t.agent && rename(t.key, s)} onPty={(id) => ptys.current.set(t.key, id)} onExit={(code) => { doClose(t.key); if (t.done && code === 0) say(t.done) }}
                       onWorking={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && (!t.agent || t.agent !== 'claude')) agentEvent(id, 'working') }}
                       onNeeds={() => { const id = ptys.current.get(t.key); if (id && (t.agent || t.live) && t.status !== 'needs') window.mira.agentNeeds(id) }}
                       onTurnEnd={() => { const id = ptys.current.get(t.key); if (id && (t.live || (t.agent && !HOOKED_DONE.has(t.agent)))) agentEvent(id, 'done') }}
@@ -1015,7 +1045,7 @@ export function App() {
         {st && st.showTheme !== false && <ThemeSwitch theme={st.theme} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
-        {!online && <span className="flex items-center gap-1.5 text-bad" title="This Mac has no network. Agents cannot reach their services until it is back."><WifiOff size={12} />Offline</span>}
+        {!online && <span className="flex items-center gap-1.5 text-bad" title={`This ${COMPUTER} has no network. Agents cannot reach their services until it is back.`}><WifiOff size={12} />Offline</span>}
         {current?.git && <span className="flex items-center gap-1"><GitBranch size={12} />git</span>}
         <button className="max-w-[40%] truncate hover:text-text" title={current ? `Open in ${st?.openIn ?? 'Finder'}` : undefined}
           onClick={() => current && void window.mira.openIn(current.path).then((r) => r && say(r))}>{(current?.path ?? home ?? '').replace(/^\/Users\/[^/]+/, '~')}</button>
@@ -1202,17 +1232,6 @@ function Nav({ side, onSide, back, fwd, go }: { side: boolean; onSide: () => voi
       <IconButton onClick={() => go(-1)} disabled={!back} title={kbd('Back (⌘[)')}><ChevronLeft size={16} /></IconButton>
       <IconButton onClick={() => go(1)} disabled={!fwd} title={kbd('Forward (⌘])')}><ChevronRight size={16} /></IconButton>
     </>
-  )
-}
-
-/* a part of the map in its own tab : just its terminal or agent ; the tab itself says the project and the part */
-function BlockPane({ tab, project, active, focus, onPty, onExit, onPreviousClose, onTurn }: { tab: TermTab; project: ProjectInfo | null; active: boolean; focus: boolean; onPty: (id: string) => void; onExit: () => void; onPreviousClose: () => void; onTurn: (x: Exchange) => void }) {
-  const b = tab.block!
-  return (
-    <div className="absolute inset-0" style={{ visibility: active ? 'visible' : 'hidden' }}>
-      <TerminalView composer={tab.agent || tab.live ? { agent: (tab.agent || tab.live)!, placeholder: `Message ${AGENT_NAME[(tab.agent || tab.live)!] ?? 'the agent'}` } : undefined} cwd={tab.cwd} run={tab.run} agent={tab.agent} label={`${b.label}  ${project?.name ?? ''}`} active={active} focus={focus} onPty={onPty} onExit={onExit}
-        previous={tab.prev} onPreviousClose={onPreviousClose} onTurn={(x) => (tab.agent || tab.live) && onTurn(x)} />
-    </div>
   )
 }
 

@@ -83,6 +83,8 @@ export function applyAppearance(s: Settings): void {
   root.style.setProperty('--mira-divider', `${s.dividerWidth}px`)
   lastVars = vars
   window.dispatchEvent(new CustomEvent('mira-theme', { detail: { vars, light: theme === 'light' } }))
+  // the phone takes the same look (src/main/remote.ts)
+  window.mira?.remote?.theme(vars, theme === 'light')
 }
 
 // terminal palettes : 16 ANSI colours plus background and foreground

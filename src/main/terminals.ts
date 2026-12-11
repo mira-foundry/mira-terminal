@@ -6,11 +6,11 @@ import * as pty from 'node-pty'
 import { getSettings } from './settings'
 import { agentGitEnv } from './githooks'
 import { AGENTS } from './agents'
-import { answered, eventsDir } from './agentevents'
+import { answered, closed, eventsDir, printed } from './agentevents'
 import { gitBash, isWin } from './platform'
 
 // out : what the terminal printed lately, so a phone that opens it sees the screen (src/main/remote.ts)
-type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string; out: string; startedAt: number; session?: string }
+type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string; parts: string[]; len: number; startedAt: number; session?: string }
 const terms = new Map<string, Term>()
 let seq = 0
 const KEEP = 400_000
@@ -24,8 +24,12 @@ export const listenTerminals = {
   exit: (cb: (id: string) => void) => { heard.exit.add(cb); return () => { heard.exit.delete(cb) } },
   list: (cb: () => void) => { heard.list.add(cb); return () => { heard.list.delete(cb) } }
 }
-export const allTerminals = (): { id: string; cwd: string; agent?: string; startedAt: number; session?: string }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent, startedAt: t.startedAt, session: t.session }))
-export const terminalOutput = (id: string): string => terms.get(id)?.out ?? ''
+export const allTerminals = (): { id: string; cwd: string; agent?: string; startedAt: number; session?: string; pid: number }[] => [...terms].map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent, startedAt: t.startedAt, session: t.session, pid: t.proc.pid }))
+/* what a terminal printed lately is kept as the pieces it came in, joined only when someone reads it (a phone) or when it
+   holds twice what is kept : adding to one long text copied all of it on every piece printed */
+const keep = (t: Term, data: string): void => { t.parts.push(data); t.len += data.length; if (t.len > KEEP * 2) joined(t) }
+const joined = (t: Term): string => { if (t.parts.length > 1 || t.len > KEEP) { const all = t.parts.join('').slice(-KEEP); t.parts = [all]; t.len = all.length } return t.parts[0] ?? '' }
+export const terminalOutput = (id: string): string => { const t = terms.get(id); return t ? joined(t) : '' }
 export const terminalSize = (id: string): { cols: number; rows: number } | null => { const p = terms.get(id)?.proc; return p ? { cols: p.cols, rows: p.rows } : null }
 export const writeTerminal = (id: string, data: string): void => { terms.get(id)?.proc.write(data); answered(id, data) }
 export function resizeTerminal(id: string, cols: number, rows: number): void { const t = terms.get(id); if (t && cols > 1 && rows > 1) try { t.proc.resize(cols | 0, rows | 0) } catch { /* exited */ } }
@@ -78,12 +82,12 @@ export function registerTerminals(): void {
     const owner = e.sender.id
     // the conversation id a Claude tab is started with : the phone reads that conversation (remote/transcripts.mjs)
     const session = opts.run?.match(/--(?:session-id|resume)\s+'?([0-9a-f-]{36})/i)?.[1]
-    const term: Term = { proc, owner, cwd, agent: opts.agent, out: '', startedAt: Date.now(), session }
+    const term: Term = { proc, owner, cwd, agent: opts.agent, parts: [], len: 0, startedAt: Date.now(), session }
     terms.set(id, term)
     tell('list')
-    proc.onData((data) => { term.out = (term.out + data).slice(-KEEP); webContents.fromId(owner)?.send('term:data', id, data); tell('data', id, data) })
+    proc.onData((data) => { keep(term, data); webContents.fromId(owner)?.send('term:data', id, data); tell('data', id, data); printed(id) })
     proc.onExit(({ exitCode }) => {
-      terms.delete(id)
+      terms.delete(id); closed(id)
       tell('exit', id); tell('list')
       const wc = webContents.fromId(owner)
       wc?.send('term:exit', id, exitCode)
@@ -115,7 +119,9 @@ export function killTerminalsOf(owner: number): void {
   for (const [id, t] of [...terms]) if (t.owner === owner) { terms.delete(id); try { t.proc.kill() } catch { /* already gone */ } }
 }
 
+export const terminalsOf = (owner: number): number => [...terms.values()].filter((t) => t.owner === owner).length
 export function killAllTerminals(): void {
-  terms.forEach((t) => t.proc.kill())
+  // one that is already gone must not leave the others running
+  terms.forEach((t) => { try { t.proc.kill() } catch { /* already gone */ } })
   terms.clear()
 }

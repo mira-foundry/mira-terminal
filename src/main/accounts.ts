@@ -1,6 +1,7 @@
 /* Accounts : several sign-ins of each agent on one Mac, each in its own folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_CLI_HOME,
    CURSOR_CONFIG_DIR, COPILOT_HOME, GROK_HOME). The system account is the agent's usual folder. Mira stores no password : each
    agent signs in itself, in a terminal. Extra accounts share the system account's settings (plugins, skills, MCP servers…). */
+import { writeWhole } from './atomic'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,7 +31,7 @@ function load(): Stored {
   for (const a of ACCOUNT_AGENTS) { out[a] = Array.isArray(s[a]) ? s[a] : []; out.active[a] = s.active?.[a] ?? 'system' }
   return out
 }
-const save = (s: Stored) => { mkdirSync(root(), { recursive: true }); writeFileSync(file(), JSON.stringify(s, null, 1)) }
+const save = (s: Stored) => { mkdirSync(root(), { recursive: true }); writeWhole(file(), JSON.stringify(s, null, 1)) }
 const idOf = (dir: string) => createHash('sha256').update(dir).digest('hex').slice(0, 10)
 const inRoot = (p: string) => resolve(p).startsWith(root() + sep)
 

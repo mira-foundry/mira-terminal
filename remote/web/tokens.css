@@ -121,3 +121,17 @@
   letter-spacing: var(--mira-label-tracking);
   color: var(--mira-text-3);
 }
+
+/* the phone only : on a rented server no theme comes from Mira, so the phone follows its own light or dark setting.
+   These are Mira's light theme (src/renderer/src/appearance.ts) ; with Mira on the computer the theme it shows comes instead. */
+@media (prefers-color-scheme: light) {
+  :root:not(.themed) {
+    color-scheme: light;
+    --mira-bg: #ffffff; --mira-chrome: #fafafa; --mira-surface-1: #f7f7f7; --mira-surface-2: #f0f0f0; --mira-surface-3: #e8e8e8;
+    --mira-line: #e8e8e8; --mira-line-strong: #d4d4d4; --mira-text: #0a0a0a; --mira-text-2: #525252; --mira-text-3: #8a8a8a;
+    --mira-accent: #0a0a0a; --mira-accent-hover: #262626; --mira-accent-text: #ffffff; --mira-accent-soft: rgba(0, 0, 0, .05); --mira-accent-line: rgba(0, 0, 0, .3);
+    --mira-ok: #15803d; --mira-warn: #b45309; --mira-bad: #dc2626; --mira-ok-line: rgba(21, 128, 61, .45); --mira-warn-line: rgba(180, 83, 9, .45);
+    --mira-bad-line: rgba(220, 38, 38, .5); --mira-bad-soft: rgba(220, 38, 38, .08); --mira-off: #a3a3a3; --mira-unknown: #d4d4d4; --mira-edge: #737373;
+    --mira-group-1: #404040; --mira-group-2: #7c3aed; --mira-group-3: #db2777; --mira-group-4: #ea580c; --mira-group-5: #c026d3; --mira-group-6: #737373; --mira-group-7: #ca8a04; --mira-group-8: #dc2626;
+  }
+}

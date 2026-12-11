@@ -1,6 +1,6 @@
 /* Agent events : Claude Code and Codex tell Mira when they work, wait for you or finish.
    Their own hooks (added for Mira's sessions only) write a tiny file named after the terminal ; Mira watches the folder. */
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron'
 import { existsSync, mkdirSync, readdirSync, rmSync, watch } from 'node:fs'
 import { join } from 'node:path'
 
@@ -12,7 +12,24 @@ export const eventsDir = () => join(app.getPath('userData'), 'events')
 const KINDS = new Set(['working', 'tool', 'needs', 'done'])
 // the last thing each terminal's agent said : a tab that waits for you goes back to work once you answer
 const last = new Map<string, string>()
-const send = (id: string, kind: string): void => { last.set(id, kind); for (const w of BrowserWindow.getAllWindows()) w.webContents.send('agent:event', id, kind) }
+const send = (id: string, kind: string): void => { last.set(id, kind); if (kind === 'working') heard.set(id, Date.now()); for (const w of BrowserWindow.getAllWindows()) w.webContents.send('agent:event', id, kind) }
+
+/* a tab said to work whose terminal prints nothing : Claude Code redraws its spinner and its timer every second while a turn
+   runs, so a silent one is not working. It happens when a turn starts with no end told : a compaction or a recap Claude
+   runs by itself while idle, or an agent that quit in the middle of a turn. After 20 s of silence the tab goes quiet
+   ("idle" : at rest, with no notification and nothing moved). It is not an end : a tool call after it puts the tab back
+   to work, and the turn's real end is still told. */
+const QUIET = 20_000
+const heard = new Map<string, number>()
+export function printed(id: string): void { heard.set(id, Date.now()) }
+export function closed(id: string): void { heard.delete(id); last.delete(id) }
+function watchSilence(): void {
+  // the computer slept : the clock jumped while nothing could print, so every terminal gets its 20 s again
+  powerMonitor.on('resume', () => { for (const id of heard.keys()) heard.set(id, Date.now()) })
+  setInterval(() => {
+    for (const [id, kind] of last) if (kind === 'working' && Date.now() - (heard.get(id) ?? 0) > QUIET) send(id, 'idle')
+  }, 5000)
+}
 
 /* what you typed in a terminal : the answer to an agent that waits for you (Enter, a choice's number, y or n), on the
    computer or the phone, puts its tab back to work at once ; its own next sign could come only when its step ends */
@@ -25,6 +42,7 @@ export function registerAgentEvents(): void {
   const dir = eventsDir()
   mkdirSync(dir, { recursive: true })
   for (const f of readdirSync(dir)) rmSync(join(dir, f), { force: true })
+  watchSilence()
   watch(dir, (_ev, name) => {
     if (!name) return
     const m = String(name).match(/^(t\d+)\.(working|tool|needs|done)$/)

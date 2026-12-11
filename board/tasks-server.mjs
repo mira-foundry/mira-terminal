@@ -60,6 +60,8 @@ function locked(fn) {
     const f = read()
     const out = fn(f)
     const tmp = FILE + '.' + process.pid + '.tmp'
+    // a file that could not be read was taken as an empty board : it is kept beside before anything is written over it
+    try { const text = readFileSync(FILE, 'utf8'); let ok = false; try { ok = Array.isArray(JSON.parse(text).tasks) } catch { /* unreadable */ } if (text.trim() && !ok && safe(join(DIR, 'tasks.unreadable.json'))) writeFileSync(join(DIR, 'tasks.unreadable.json'), text) } catch { /* no file yet */ }
     if (!safe(FILE) || !safe(tmp)) throw new Error('The task board file is a link to somewhere else: Mira does not write through it')
     writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n')
     renameSync(tmp, FILE)

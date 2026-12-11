@@ -1,6 +1,6 @@
 /* Project map: the map server (skill/miraterminal/server.py) runs for the open project, and the home view shows it */
 import { app, ipcMain } from 'electron'
-import { spawn, ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, ChildProcess } from 'node:child_process'
 import { join, sep } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { watchProject, unwatchProject, stopWatch } from './watch'
@@ -31,10 +31,15 @@ function sweep(): void {
   for (const r of [...servers.keys()]) if (!used.has(r)) stop(r)
 }
 
+// after a crash the number kept may now be another program's : only Mira's map server is stopped (no ps on Windows : as before)
+function isMapServer(pid: number): boolean {
+  if (process.platform === 'win32') return true
+  try { return /miraterminal.*server\.py|server\.py.*miraterminal/.test(execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 3000 })) } catch { return false }
+}
 /* at launch : stop a map server left by a previous run */
 export function cleanupMapServer(): void {
   try {
-    for (const pid of readFileSync(pidFile(), 'utf8').split(' ').map(Number)) if (pid > 0) { try { process.kill(pid) } catch { /* already gone */ } }
+    for (const pid of readFileSync(pidFile(), 'utf8').split(' ').map(Number)) if (pid > 0 && isMapServer(pid)) { try { process.kill(pid) } catch { /* already gone */ } }
   } catch { /* none left */ }
 }
 
@@ -55,13 +60,14 @@ function launch(root: string): Promise<string> {
       env: { ...process.env, MIRA_EMBEDDED: '1', MIRA_TRUSTED: isTrusted(root) ? '1' : '0', PYTHONUNBUFFERED: '1' }
     })
     let done = false
-    const fail = (msg: string) => { if (!done) { done = true; reject(new Error(msg)) } }
+    // a server that never answered is stopped : it is in no list, nothing else would ever end it
+    const fail = (msg: string) => { if (!done) { done = true; try { proc.kill() } catch { /* gone */ } reject(new Error(msg)) } }
     proc.stdout.on('data', (b: Buffer) => {
       const m = b.toString().match(/https?:\/\/127\.0\.0\.1:\d+\/\?k=[\w-]+/)  // the map's address, with its launch key
       if (m && !done) { done = true; servers.set(root, { root, proc, url: m[0] }); savePids(); resolve(m[0]) }
     })
     let err = ''
-    proc.stderr.on('data', (b: Buffer) => { err += b.toString() })
+    proc.stderr.on('data', (b: Buffer) => { err = (err + b.toString()).slice(-4000) })
     proc.on('error', (e) => fail(`${PYTHON} not found (${e.message})`))
     proc.on('exit', (code) => { if (servers.get(root)?.proc === proc) { servers.delete(root); savePids() } fail(err.split('\n').filter(Boolean).pop() || `map server stopped (${code})`) })
     setTimeout(() => fail('map server not responding'), 8000)
