@@ -193,7 +193,7 @@ function pack(): Promise<{ archive: string; script: string }> {
   mkdirSync(dir, { recursive: true })
   const archive = join(dir, 'mira-serve.tgz'), script = join(dir, 'mira-install.sh')
   copyFileSync(join(remoteDir(), 'install.sh'), script)
-  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'usage.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
+  return new Promise((resolve, reject) => execFile('tar', ['-czf', archive, '-C', remoteDir(), 'core.mjs', 'serve.mjs', 'tasks.mjs', 'transcripts.mjs', 'usage.mjs', 'tailnet.mjs', 'package.json', 'web'], (e) => (e ? reject(e) : resolve({ archive, script }))))
 }
 
 // when each pod's relay was last asked where the pod is
@@ -332,9 +332,10 @@ export function registerServers(): void {
   ipcMain.handle('servers:qr', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)
     if (!s) return []
-    // never a public address : the pairing code would cross the internet unencrypted (Tailscale or a private network only)
-    const near = s.urls.filter((u) => { const h = /^http:\/\/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):\d+$/.exec(u.url)?.[1] ?? ''; return /^(10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) })
-    return Promise.all(near.map(async (u) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.token}`, { margin: 1, width: 360 }) })))
+    // Tailscale only : the pairing code and everything after it travel encrypted (see remote/core.mjs)
+    // by name (https://machine.tailnet.ts.net, or http with its port), or by a Tailscale number
+    const near = s.urls.filter((u) => /^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d+)?$/.test(u.url) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(/^http:\/\/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}):\d+$/.exec(u.url)?.[1] ?? ''))
+    return Promise.all(near.map(async (u) => ({ ...u, link: `${u.url}/#t=${s.token}`, qr: await QRCode.toDataURL(`${u.url}/#t=${s.token}`, { margin: 1, width: 360 }) })))
   })
   /* A pod stopped from the inside, with the provider's own tool on it : its processor is no longer billed, what is in
      /workspace is kept, the rest of its disk is not. The connection drops as it stops, sometimes before the answer :

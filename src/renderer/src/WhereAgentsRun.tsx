@@ -3,7 +3,7 @@
    Settings › Phone & servers. */
 import { every } from './every'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Cloud, Coffee, Laptop, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
+import { Check, ChevronRight, Cloud, Coffee, Laptop, Link, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
 import type { Settings } from '../../preload'
 import { isMac } from './platform'
 
@@ -82,18 +82,31 @@ export function ServerRow({ s, state, usage, onManage }: { s: Srv; state?: strin
   )
 }
 
-/* the codes a phone scans */
-export function QrCodes({ urls, big, server }: { urls: { kind: string; url: string; qr: string }[]; big?: boolean; server?: boolean }) {
+/* How a phone is paired : one block per address, never two codes side by side. Each has its link to copy (it holds the
+   pairing code : opened on the phone, it pairs it) and its QR code. For a server the link comes first and the code is
+   shown on demand : a server is often set up away from the phone */
+function PairLink({ u, big, server }: { u: { kind: string; url: string; qr: string; link: string; secure?: boolean }; big?: boolean; server?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  const [code, setCode] = useState(!server)
+  const copy = () => { void navigator.clipboard.writeText(u.link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }) }
   return (
-    <div className="flex flex-wrap gap-4">
-      {urls.map((u) => (
-        <div key={u.url} className={`flex ${big ? 'w-44' : 'w-32'} flex-col items-center gap-1.5 text-center`}>
-          <img src={u.qr} alt={`QR code for ${u.url}`} className={`${big ? 'h-40 w-40 p-2' : 'h-28 w-28 p-1'} rounded-sm bg-white`} />
-          <span className="text-meta text-text-2">{u.kind === 'tailscale' ? 'From anywhere (Tailscale)' : server ? 'Server network' : 'On a Wi-Fi you trust'}</span>
+    <div className="flex items-center gap-4">
+      {code && <img src={u.qr} alt={`QR code for ${u.url}`} className={`${big ? 'h-40 w-40 p-2' : 'h-28 w-28 p-1'} shrink-0 rounded-sm bg-white`} />}
+      <div className="min-w-0 flex-1">
+        {/* what this link reaches, and when it works : the one thing to tell the two apart */}
+        {!server && <div className="text-body text-text">Agents on this {COMPUTER}</div>}
+        {!server && <div className="text-meta text-text-3">Works while this {COMPUTER} is on</div>}
+        <div className={`flex items-center gap-1.5 ${server ? '' : 'mt-1.5'}`}>
+          <code className="min-w-0 flex-1 truncate rounded-sm border border-line bg-surface-1 px-2 py-1 font-mono text-meta text-text select-text" title={u.url}>{u.url}</code>
+          <button onClick={copy} title={copied ? 'Copied' : 'Copy the link that pairs a phone'} aria-label="Copy the link that pairs a phone" className={`grid h-7 w-7 shrink-0 place-items-center rounded-sm border border-line-strong hover:bg-surface-3 ${copied ? 'text-ok' : 'text-text-2 hover:text-text'}`}>{copied ? <Check size={13} /> : <Link size={13} />}</button>
         </div>
-      ))}
+        {server && <button onClick={() => setCode((c) => !c)} className="mt-1.5 flex items-center gap-1.5 text-meta text-text-2 hover:text-text"><QrCode size={12} />{code ? 'Hide the QR code' : 'Show the QR code'}</button>}
+      </div>
     </div>
   )
+}
+export function QrCodes({ urls, big, server }: { urls: { kind: string; url: string; qr: string; link: string; secure?: boolean }[]; big?: boolean; server?: boolean }) {
+  return <div className="flex flex-col gap-4">{urls.map((u) => <PairLink key={u.url} u={u} big={big} server={server} />)}</div>
 }
 
 export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }: { st: Settings | null; agents: number; onAddServer: () => void; onManage: (s: { id: string; name: string }) => void; onSettings: () => void }) {
@@ -161,8 +174,9 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
           {st?.phoneAccess && codes && (
             <div className="px-2.5 pt-1 pb-2.5 pl-8">
               {info?.error && <div className="mb-2 text-meta text-bad">{info.error}</div>}
+              {info && !info.error && !info.urls.length ? <div className="text-meta text-text-3">Install Tailscale on this computer and on your phone: Mira reaches a phone over Tailscale only.</div> : <>
               <QrCodes urls={info?.urls ?? []} />
-              <div className="mt-2 text-meta text-text-3">Scan with the camera, then Add to Home Screen</div>
+              <div className="mt-2 text-meta text-text-3">Scan with the camera, then Add to Home Screen</div></>}
             </div>
           )}
 

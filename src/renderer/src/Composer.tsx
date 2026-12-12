@@ -4,7 +4,7 @@
    (Claude's box, ChatGPT's pill for Codex, Gemini's box) and in the colours of Mira's theme.
    Files, screenshots and dictation are typed into the agent's input like a paste. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, LoaderCircle, Mic, Paperclip, Plus, ScanLine, ShieldCheck, Square, SquareTerminal } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, CirclePlay, LoaderCircle, Map as MapIcon, MessageCircleQuestion, Mic, Paperclip, Pencil, Plus, ScanLine, ShieldCheck, Square, SquareTerminal, Zap } from 'lucide-react'
 import { isMac } from './platform'
 import { useSettings } from './settings'
 import { keyLabel } from './voicekey'
@@ -15,6 +15,9 @@ export type Status = { model?: string; effort?: string; mode?: string }
 /* the permission modes, named as in Settings ; which ones each agent has (the flags of its command, see src/main/agents.ts) ;
    and the ones it goes through with Shift+Tab, in the conversation itself */
 export const MODE_LABEL: Record<string, string> = { default: 'Ask first', edits: 'Accept edits', plan: 'Plan only', auto: 'Auto', yolo: 'Skip all prompts' }
+// what each mode lets the agent do, in a few words, and its mark : the permission menu says it under each name
+const MODE_TEXT: Record<string, string> = { default: 'Asks before every edit and every command', edits: 'Edits files alone, asks before commands', plan: 'Reads and proposes, changes nothing', auto: 'Works alone on most steps', yolo: 'Never asks, for anything' }
+const MODE_ICON: Record<string, typeof Pencil> = { default: MessageCircleQuestion, edits: Pencil, plan: MapIcon, auto: CirclePlay, yolo: Zap }
 export const AGENT_MODES: Record<string, string[]> = {
   claude: ['default', 'edits', 'plan', 'auto', 'yolo'], codex: ['default', 'edits', 'auto', 'yolo'], gemini: ['default', 'edits', 'yolo'],
   cursor: ['default', 'yolo'], copilot: ['default', 'yolo'], grok: ['default', 'yolo'], antigravity: ['default', 'edits', 'plan', 'auto', 'yolo']
@@ -264,33 +267,43 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, fo
   )
   const model = status.model && (
     <button onClick={() => { paste('/model'); keys('\r'); focusTerm() }} title="Change the model"
-      className={`flex shrink-0 items-center gap-1.5 text-body hover:text-text ${pill ? 'h-8 rounded-full pr-2.5 pl-3 text-text-2 hover:bg-surface-3' : 'h-6 rounded-md px-2 text-text hover:bg-surface-2'}`}>
-      {status.model}{status.effort && <span className="text-text-3">{status.effort}</span>}{pill && <ChevronDown size={13} />}
+      className={`flex shrink-0 items-center gap-1 text-body hover:text-text ${pill ? 'h-8 rounded-full pr-2 pl-3 text-text-2 hover:bg-surface-3' : 'h-7 rounded-md px-2 text-text hover:bg-surface-3'}`}>
+      {/* the model's name only : its effort is in the agent's own /model menu */}
+      {status.model}<ChevronDown size={13} className="text-text-3" />
     </button>
   )
   // the permissions, picked here instead of typed as a command or cycled with Shift+Tab
   const perms = !!mode && !!modes?.length && (
     <div className="relative shrink-0">
       <button onClick={() => setModeMenu((m) => !m)} title="Change what the agent may do without asking" aria-haspopup="menu" aria-expanded={modeMenu}
-        className={`flex shrink-0 items-center gap-1 text-body ${pill ? 'h-8 rounded-full pr-2 pl-3 hover:bg-surface-3' : 'h-6 rounded-md px-2 hover:bg-surface-2'} ${mode === 'yolo' ? 'text-warn' : 'text-text-2 hover:text-text'} ${modeMenu ? (pill ? 'bg-surface-3' : 'bg-surface-2') : ''}`}>
-        {MODE_LABEL[mode] ?? mode}<ChevronDown size={13} />
+        className={`flex shrink-0 items-center gap-1 text-body ${pill ? 'h-8 rounded-full pr-2 pl-3' : 'h-7 rounded-md px-2'} hover:bg-surface-3 ${mode === 'yolo' ? 'text-warn' : 'text-text-2 hover:text-text'} ${modeMenu ? 'bg-surface-3' : ''}`}>
+        {(() => { const Icon = MODE_ICON[mode]; return Icon ? <Icon size={14} className="mr-0.5" /> : null })()}{MODE_LABEL[mode] ?? mode}<ChevronDown size={13} />
       </button>
       {modeMenu && (
-        <div role="menu" onMouseLeave={() => setModeMenu(false)} className="absolute right-0 bottom-9 z-30 w-64 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-[var(--mira-shadow-float)]">
-          {modes.map((m) => (
-            <button key={m.key} role="menuitemradio" aria-checked={m.key === mode} disabled={m.off} onClick={() => { setModeMenu(false); onMode?.(m.key) }}
-              className="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-body text-text hover:bg-surface-3 disabled:opacity-50 disabled:hover:bg-transparent">
-              <span className="grid w-4 shrink-0 place-items-center text-text-2">{m.key === mode && <Check size={14} />}</span>
-              <span className="min-w-0 flex-1">
-                <span className={`block ${m.key === 'yolo' ? 'text-warn' : ''}`}>{m.label}</span>
-                {m.hint && <span className="block text-meta text-text-3">{m.hint}</span>}
-              </span>
-            </button>
-          ))}
+        <div role="menu" onMouseLeave={() => setModeMenu(false)} className="absolute right-0 bottom-9 z-30 w-80 rounded-lg border border-line-strong bg-surface-2 p-1 shadow-[var(--mira-shadow-float)]">
+          {modes.map((m) => {
+            const Icon = MODE_ICON[m.key], on = m.key === mode, risky = m.key === 'yolo'
+            return (
+              <div key={m.key}>
+                {/* the mode that never asks stays apart, at the bottom */}
+                {risky && modes.length > 1 && <div className="mx-1.5 my-1 border-t border-line" />}
+                <button role="menuitemradio" aria-checked={on} disabled={m.off} onClick={() => { setModeMenu(false); onMode?.(m.key) }}
+                  className="flex w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-left text-body text-text hover:bg-surface-3 disabled:opacity-50 disabled:hover:bg-transparent">
+                  <span className={`grid w-4 shrink-0 place-items-center ${risky ? 'text-warn' : on ? 'text-text' : 'text-text-2'}`}>{Icon && <Icon size={15} />}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className={`block ${risky ? 'text-warn' : ''}`}>{m.label}</span>
+                    {MODE_TEXT[m.key] && <span className="block text-meta text-text-3">{MODE_TEXT[m.key]}</span>}
+                    {m.hint && <span className="block text-meta text-text-3">{m.hint}</span>}
+                  </span>
+                  <span className="grid w-4 shrink-0 place-items-center text-text">{on && <Check size={14} />}</span>
+                </button>
+              </div>
+            )
+          })}
           {onTrust && <div className="my-1 border-t border-line" />}
           {onTrust && (
             <button role="menuitem" onClick={() => { setModeMenu(false); onTrust() }} title="Agents may then work without asking in this project, and its diagram runs its own checks (shell commands, network calls). Only for code you trust."
-              className="flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-body text-text hover:bg-surface-3">
+              className="flex w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-left text-body text-text hover:bg-surface-3">
               <span className="grid w-4 shrink-0 place-items-center text-text-2"><ShieldCheck size={14} /></span>
               <span className="min-w-0 flex-1"><span className="block">Trust this project</span><span className="block text-meta text-text-3">Unlocks the modes that work without asking</span></span>
             </button>
@@ -321,9 +334,9 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, fo
     </div>
   )
 
-  // Claude (and the others) : Claude's box, with the project, the model, its effort and the mode under it
-  // the same margin under the box as on its sides, unless the line under it (the model, the mode) takes that place
-  const under = !!status.model || !!perms || (!!showFooter && !!view?.footer.length)
+  // Claude (and the others) : Claude's box ; the mode and the model on its own bottom row, the agent's footer under it
+  // the same margin under the box as on its sides, unless the footer takes that place
+  const under = !!showFooter && !!view?.footer.length
   return (
     <div className={`shrink-0 px-3 pt-2 ${under ? 'pb-1.5' : 'pb-3'}`} {...drop}>
       <div className={`rounded-xl border bg-surface-2 p-1.5 ${over || focused ? 'border-line-strong' : 'border-line'}`}>
@@ -331,15 +344,11 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, fo
         <div className="flex items-center gap-1 pt-1">
           {plus}
           <span className="ml-auto" />
+          {perms}{perms && model && <span className="mx-1 h-4 w-px shrink-0 bg-line-strong" />}{model}
           {raw}{mic}{send}
         </div>
       </div>
-      {under && (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">{showFooter && !!view?.footer.length && <Footer lines={view.footer} hide={said} />}</div>
-          {(perms || model) && <div className="flex shrink-0 items-center gap-1 pt-0.5 pr-1">{perms}{model}</div>}
-        </div>
-      )}
+      {under && <Footer lines={view!.footer} hide={said} />}
     </div>
   )
 }
