@@ -87,7 +87,7 @@ const mira = {
     install: (id: string) => ipcRenderer.invoke('servers:install', id) as Promise<{ command?: string; error?: string }>,
     connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
-    qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string }[]>,
+    qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string; link: string; secure?: boolean }[]>,
     remove: (id: string) => ipcRenderer.invoke('servers:remove', id) as Promise<boolean>,
     // a pod rented by the hour, stopped from the inside so it is no longer billed (what is outside /workspace is lost)
     // a stopped pod started again by RunPod's API ; need: 'key' asks for the API key first (podKey keeps it encrypted ; without an argument, says whether one is kept)
@@ -120,7 +120,7 @@ const mira = {
   },
   // the phone : the addresses this computer serves Mira on, each with its QR code, and a new pairing code
   remote: {
-    info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string }[]; phones: number }>,
+    info: () => ipcRenderer.invoke('remote:info') as Promise<{ on: boolean; port: number; error: string; urls: { kind: 'tailscale' | 'local'; name: string; url: string; qr: string; link: string; secure?: boolean }[]; phones: number }>,
     reset: () => ipcRenderer.invoke('remote:reset') as Promise<boolean>,
     // the look of the window (theme, tint), which the phone takes
     theme: (vars: Record<string, string>, light: boolean) => ipcRenderer.send('remote:theme', { vars, light })

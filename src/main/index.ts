@@ -33,6 +33,8 @@ import { earlyGraphics, registerAdvanced } from './advanced'
 import { isMac } from './platform'
 
 app.setName('Mira Terminal')
+// a development build next to the installed app : its own data folder (projects, sessions, settings), so the two do not mix
+if (!app.isPackaged && process.env.MIRA_DATA) app.setPath('userData', process.env.MIRA_DATA)
 earlyNetwork()
 earlyGraphics()
 

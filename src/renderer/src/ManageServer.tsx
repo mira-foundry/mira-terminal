@@ -28,7 +28,7 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   // the project whose folder on the server is about to be deleted : asked first, work not pushed from there would be lost
   const [ask, setAsk] = useState('')
   const [failed, setFailed] = useState('')
-  const [qr, setQr] = useState<{ kind: string; url: string; qr: string }[] | null>(null)
+  const [qr, setQr] = useState<{ kind: string; url: string; qr: string; link: string; secure?: boolean }[] | null>(null)
   const [forget, setForget] = useState(false)
   const terminal = async () => { const c = await window.mira.servers.shell(server.id); if (c) { onRun(c, server.name); onClose() } }
   const load = () => { setD(null); void window.mira.servers.details(server.id).then(setD) }
@@ -138,9 +138,9 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
           </div>
           <p className="mt-2 text-meta text-text-3">A project put on the server is cloned from its git remote in a terminal tab; installing its dependencies there takes more room. Taking it off deletes its folder on the server, not here.</p>
 
-          <div className="mt-5 text-meta font-medium text-text">Your phone</div>
-          <div className="mt-1 text-meta text-text-3">Drive this server&#39;s agents from your phone, even when this computer is closed.</div>
-          <div className="mt-2">{qr ? (qr.length ? <QrCodes urls={qr} server /> : <span className="text-meta text-text-3">The server has no address a phone can reach. Install Tailscale on it.</span>) : <SecondaryButton onClick={() => void window.mira.servers.qr(server.id).then(setQr)}>Show the QR code</SecondaryButton>}</div>
+          <div className="mt-5 text-meta font-medium text-text">Agents on this server</div>
+          <div className="mt-1 text-meta text-text-3">Open them on your phone: they keep working with this computer closed.</div>
+          <div className="mt-2">{qr ? (qr.length ? <QrCodes urls={qr} server /> : <span className="text-meta text-text-3">Tailscale is not running on this server. Install it there and on your phone, signed in to the same account: Mira reaches a phone over Tailscale only.</span>) : <SecondaryButton onClick={() => void window.mira.servers.qr(server.id).then(setQr)}>Show the link</SecondaryButton>}</div>
             </>
           )}
         </div>

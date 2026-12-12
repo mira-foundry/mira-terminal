@@ -1,16 +1,17 @@
 /* The phone : Mira serves its phone app (remote/web) and its open terminals, so you follow and drive your agents from
    your phone while this computer is on. Off until turned on in Settings › Phone ; paired with a QR code that holds a
-   token, which every call must carry. The phone reaches this computer directly, on the same Wi-Fi or over your own
-   private network (Tailscale) : nothing goes through another server. The same server runs alone on a rented machine
+   token, which every call must carry. The phone reaches this computer directly, over Tailscale only (encrypted, see
+   remote/core.mjs) : nothing goes through another server. The same server runs alone on a rented machine
    (remote/serve.mjs) for when this computer is closed. */
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { hostname } from 'node:os'
 import { join, basename, sep } from 'node:path'
 import QRCode from 'qrcode'
-import { startRemote, newToken, addresses } from '../../remote/core.mjs'
+import { startRemote, newToken } from '../../remote/core.mjs'
 import { listTasks, moveTask } from '../../remote/tasks.mjs'
 import { readChat, CHAT_AGENTS } from '../../remote/transcripts.mjs'
 import { measure } from '../../remote/usage.mjs'
+import { reach, unserve } from '../../remote/tailnet.mjs'
 import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
 import { listProjects, loadFolders, projectIcon } from './projects'
@@ -88,7 +89,8 @@ async function stop(): Promise<void> { const r = running; running = null; if (r)
 /* follows the settings : on or off, on its port, with its token (made on first use) */
 async function follow(): Promise<void> {
   const s = getSettings()
-  if (!s.phoneAccess) { await stop(); lastError = ''; return }
+  // turned off : what Tailscale Serve was asked to hand over for it is taken away too
+  if (!s.phoneAccess) { const was = running?.port; await stop(); lastError = ''; if (was) void unserve(was); return }
   if (!s.phoneToken) { applySettings({ phoneToken: newToken() }); return }   // saved : this runs again with it
   if (running && running.port === s.phonePort && running.token === s.phoneToken) return
   await stop()
@@ -106,7 +108,8 @@ export function registerRemote(): void {
   ipcMain.handle('remote:info', async () => {
     await starting
     const s = getSettings()
-    const urls = running ? await Promise.all(addresses(running.port).map(async (u: { kind: string; name: string; url: string }) => ({ ...u, qr: await QRCode.toDataURL(`${u.url}/#t=${s.phoneToken}`, { margin: 1, width: 360 }) }))) : []
+    // one address : by name and over HTTPS when this tailnet has it, else by name, else by number (remote/tailnet.mjs)
+    const urls = running ? await Promise.all((await reach(running.port)).map(async (u) => ({ ...u, link: `${u.url}/#t=${s.phoneToken}`, qr: await QRCode.toDataURL(`${u.url}/#t=${s.phoneToken}`, { margin: 1, width: 360 }) }))) : []
     return { on: !!running, port: s.phonePort, error: lastError, urls, phones: running?.clients() ?? 0 }
   })
   // the look of the window, each time it changes ; only token names and short values are kept

@@ -1,7 +1,7 @@
 /* Mira's phone server : the web app a phone opens (from a QR code), and the live terminals of the computer it runs on.
    The same server runs in two places : inside the Mira app on your computer (src/main/remote.ts), and on its own on a
    server you rent (serve.mjs), so your agents keep working when your computer is closed. Nothing goes through a Mira
-   server : the phone talks to this one directly, on the same Wi-Fi or over your own private network (Tailscale).
+   server : the phone talks to this one directly, over your own private network (Tailscale), encrypted end to end.
 
    The host gives an adapter :
      name()                         the computer's name, shown on the phone
@@ -35,30 +35,44 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 export const newToken = () => randomBytes(24).toString('base64url')
 
-/* A private address : this machine (127.x), a home or office network (10.x, 172.16-31.x, 192.168.x) or Tailscale
-   (100.64.0.0/10). The phone server answers only there : on a public address (a server you rent) the pairing code and
-   every key typed would cross the internet unencrypted. Tailscale encrypts ; a Wi-Fi is as private as its owners. */
-export function privateIp(ip) {
-  const a = String(ip ?? '').replace(/^::ffff:/, '')
-  if (a === '::1') return true
-  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(a)
-  if (!m) return false
-  const [x, y] = [Number(m[1]), Number(m[2])]
-  return x === 127 || x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127)
+/* Tailscale only. The phone server answers on one network : Tailscale, which encrypts everything between the phone and
+   this machine (WireGuard). Plain HTTP over a Wi-Fi, a home or office network or the internet would carry the pairing
+   code, every key typed and everything the agents print in clear, readable by anyone on that network. So both ends of a
+   connection must be Tailscale addresses (100.64.0.0/10, or fd7a:115c:a1e0::/48), and this machine's end an address of
+   its Tailscale interface : 100.64.0.0/10 is also the range some providers give their own networks (carrier NAT).
+   This machine talking to itself (127.x, ::1) is let through : nothing leaves it. */
+const bare = (ip) => String(ip ?? '').replace(/^::ffff:/, '').toLowerCase()
+const loopback = (a) => a === '::1' || /^127\./.test(a)
+export function tailnetIp(ip) {
+  const a = bare(ip)
+  if (/^fd7a:115c:a1e0:/.test(a)) return true
+  const m = /^100\.(\d+)\.\d+\.\d+$/.exec(a)
+  return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127
+}
+// Tailscale's own interface : tailscale0 on Linux, Tailscale on Windows, utunN on a Mac (with a Tailscale address)
+const TS_IF = /^(tailscale|utun)/i
+let mine = { at: 0, set: new Set() }
+function ownTailnet() {
+  if (Date.now() - mine.at < 10_000) return mine.set
+  const set = new Set()
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    if (!TS_IF.test(name)) continue
+    for (const a of list ?? []) if (tailnetIp(a.address)) set.add(bare(a.address))
+  }
+  mine = { at: Date.now(), set }
+  return set
+}
+// whether a connection may be answered : its local and remote ends (see above)
+export function allowed(local, remote) {
+  const l = bare(local), r = bare(remote)
+  if (loopback(l) && loopback(r)) return true
+  return tailnetIp(r) && ownTailnet().has(l)
 }
 
-/* the addresses a phone can reach : the private network (Tailscale, 100.64.0.0/10) first, then the local network.
-   Never a public one (see privateIp) */
+/* the addresses a phone can reach : this machine's Tailscale addresses, nothing else (see above). None : Tailscale is
+   not installed or not signed in here */
 export function addresses(port) {
-  const out = []
-  for (const [name, list] of Object.entries(networkInterfaces())) {
-    for (const a of list ?? []) {
-      if (a.family !== 'IPv4' || a.internal || !privateIp(a.address)) continue
-      const ts = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)
-      out.push({ kind: ts ? 'tailscale' : 'local', name, url: `http://${a.address}:${port}` })
-    }
-  }
-  return out.sort((x, y) => (x.kind === y.kind ? 0 : x.kind === 'tailscale' ? -1 : 1))
+  return [...ownTailnet()].filter((a) => !a.includes(':')).map((a) => ({ kind: 'tailscale', name: 'Tailscale', url: `http://${a}:${port}` }))
 }
 
 export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, webDir = join(HERE, 'web'), vendor }) {
@@ -79,9 +93,8 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   const readBody = (req) => new Promise((resolve) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 1e5) req.destroy() }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')) } catch { resolve({}) } }) })
 
   const server = createServer(async (req, res) => {
-    // reached on a public address : nothing, not even the page (see privateIp)
-    // and from a private address : a cloud server's public IP reaches it on a private one (NAT), so both ends are checked
-    if (!privateIp(req.socket.localAddress) || !privateIp(req.socket.remoteAddress)) { req.socket.destroy(); return }
+    // reached any other way than Tailscale : nothing, not even the page (see allowed)
+    if (!allowed(req.socket.localAddress, req.socket.remoteAddress)) { req.socket.destroy(); return }
     // an address that cannot be read (//, a broken escape) : answered as wrong, the server goes on
     let url
     try { url = new URL(req.url ?? '/', 'http://x') } catch { res.writeHead(400); res.end(); return }
@@ -141,7 +154,7 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
   /* live terminals : one socket per phone ; it follows one session at a time */
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 })
   server.on('upgrade', (req, socket, head) => {
-    if (!privateIp(socket.localAddress) || !privateIp(socket.remoteAddress)) { socket.destroy(); return }
+    if (!allowed(socket.localAddress, socket.remoteAddress)) { socket.destroy(); return }
     let url
     try { url = new URL(req.url ?? '/', 'http://x') } catch { socket.destroy(); return }
     if (url.pathname !== '/ws' || !ok(url.searchParams.get('t'))) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return }

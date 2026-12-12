@@ -877,17 +877,17 @@ function PhoneSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<t
   return (
     <>
       <p className="mt-2 text-body text-text-2">Your agents run on this {COMPUTER}. Follow and drive them from your phone while it is on, or add a server so they keep working while it is closed. Nothing goes through a Mira server.</p>
-      <Card title="Phone" hint="Your phone talks to this computer directly, on this Wi-Fi or over Tailscale." id="phoneAccess" flash={flash}>
+      <Card title="Phone" hint="Your phone talks to this computer directly, over Tailscale, encrypted from end to end." id="phoneAccess" flash={flash}>
         {L('phoneAccess', 'Use Mira from your phone', s.phoneAccess ? (phones ? `${phones} phone${phones === 1 ? '' : 's'} connected now.` : 'On. Scan the code below with your phone.') : 'Off. Turn it on, then scan the code with your phone.', <Toggle on={s.phoneAccess} set={(v) => set({ phoneAccess: v })} />)}
         {s.phoneAccess && (
           <div className="border-t border-line py-4">
             {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
-            {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">This computer has no network address. Connect it to Wi-Fi.</div>}
+            {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">Tailscale is not running on this computer. Mira talks to your phone over Tailscale only, which encrypts everything: install it here and on your phone (free), sign in to the same account on both, then come back.</div>}
             <QrCodes urls={info?.urls ?? []} big />
             <ol className="mt-4 list-decimal space-y-1 pl-5 text-body text-text-2">
               <li>Open your phone&#39;s camera and point it at a code.</li>
               <li>Open the link, then choose <b>Add to Home Screen</b>: Mira opens like an app.</li>
-              <li>Away from this Wi-Fi, use the Tailscale code (install Tailscale on both, free).</li>
+              <li>Tailscale stays on, on this computer and on your phone: the code works from anywhere.</li>
             </ol>
           </div>
         )}

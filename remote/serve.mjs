@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* mira-serve : Mira's sessions on a server you rent, so your agents keep working while your computer is closed.
    It runs the agents installed on this machine (Claude Code, Codex…) in terminals, and serves the phone app : scan the
-   QR code it prints, from your phone, on the same network or over your own private network (Tailscale).
+   QR code it prints, from your phone, over Tailscale (encrypted ; the only way it answers, see core.mjs).
 
      node serve.mjs                 start (prints the addresses and the QR code)
      node serve.mjs add <folder>    add a project folder
@@ -14,10 +14,11 @@ import { homedir, hostname } from 'node:os'
 import { join, resolve, basename } from 'node:path'
 import pty from 'node-pty'
 import QRCode from 'qrcode'
-import { startRemote, newToken, addresses } from './core.mjs'
+import { startRemote, newToken } from './core.mjs'
 import { listTasks, moveTask } from './tasks.mjs'
 import { readChat, CHAT_AGENTS } from './transcripts.mjs'
 import { measure } from './usage.mjs'
+import { reach } from './tailnet.mjs'
 import { randomUUID } from 'node:crypto'
 
 const DIR = join(homedir(), '.mira-serve'), CONF = join(DIR, 'config.json')
@@ -31,12 +32,12 @@ const port = Number(arg('--port', process.env.MIRA_PORT ?? conf.port ?? 3788))
 const host = arg('--host', process.env.MIRA_HOST ?? conf.host ?? '0.0.0.0')
 
 async function printQr() {
-  const urls = addresses(port)
-  // a server you rent has only a public address : the phone reaches it over Tailscale, encrypted, never in clear
-  if (!urls.length) { console.log('This server has no private address. Install Tailscale on it and on your phone (free), then pair again: Mira does not offer it over the open internet, where the pairing code would travel unencrypted.'); return }
+  const urls = await reach(port)
+  // the phone reaches this server over Tailscale only : encrypted, never in clear
+  if (!urls.length) { console.log('Tailscale is not running on this server. Install it here and on your phone (free), signed in to the same account, then pair again: Mira answers a phone over Tailscale only, so nothing travels in clear.'); return }
   for (const u of urls) {
     const link = `${u.url}/#t=${conf.token}`
-    console.log(`\n${u.kind === 'tailscale' ? 'Private network (Tailscale)' : `Network ${u.name}`}: ${u.url}`)
+    console.log(`\nTailscale: ${u.url}`)
     console.log(await QRCode.toString(link, { type: 'terminal', small: true }))
   }
   console.log('Scan a code with your phone, then "Add to Home Screen". Anyone with this code can use the agents of this server: keep it to yourself.\n')
@@ -70,7 +71,7 @@ if (cmd === 'info') {
   const sessions = tree.filter((t) => servers.includes(t.ppid)).length
   const projects = conf.projects.filter((p) => existsSync(p)).map((p) => ({ path: p, name: basename(p), bytes: Number(((() => { try { return execFileSync('du', ['-sk', p], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } })().match(/^(\d+)/) ?? [])[1] ?? 0) * 1024 }))
   console.log(JSON.stringify({
-    name: hostname(), port, token: conf.token, urls: addresses(port), projects,
+    name: hostname(), port, token: conf.token, urls: await reach(port), projects,
     agents: { claude: has('claude'), codex: has('codex'), gemini: has('gemini'), cursor: has('cursor-agent'), copilot: has('copilot'), grok: has('grok'), antigravity: has('agy') },
     machine: { cpus: cpus().length, load: loadavg()[0], memTotal: totalmem(), memAvailable: avail, diskTotal: disk.total, diskFree: disk.free, agentsMem, sessions }
   }))

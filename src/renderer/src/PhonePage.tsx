@@ -95,7 +95,7 @@ export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; o
               {on && (
                 <div className="border-t border-line py-4">
                   {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
-                  {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">No network address: connect to Wi-Fi.</div>}
+                  {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">Tailscale is not running on this computer. Mira talks to your phone over Tailscale only, which encrypts everything: install it here and on your phone (free), sign in to the same account on both, then come back.</div>}
                   <QrCodes urls={info?.urls ?? []} />
                 </div>
               )}
