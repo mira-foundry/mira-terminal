@@ -5,7 +5,7 @@ import { trackWindow } from './windows'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { registerTerminals, killAllTerminals, openTerminals, killTerminalsOf, terminalsOf } from './terminals'
-import { registerProjects } from './projects'
+import { registerProjects, stopProjectsWatch } from './projects'
 import { registerAnalysis, stopAnalyses } from './analyse'
 import { registerMapServer, stopMapServer, cleanupMapServer } from './mapserver'
 import { registerAgents } from './agents'
@@ -26,6 +26,7 @@ import { registerNetwork, earlyNetwork } from './network'
 import { registerVoice } from './voice'
 import { registerRemote } from './remote'
 import { registerServers } from './servers'
+import { registerHandoff } from './handoff'
 import { registerAgentEvents } from './agentevents'
 import { registerDiagnostics } from './diagnostics'
 import { isUpdating, registerUpdates } from './updates'
@@ -152,6 +153,7 @@ app.whenReady().then(() => {
   registerVoice()
   registerRemote()
   registerServers()
+  registerHandoff()
   registerAgentEvents()
   registerTerminals()
   registerAgents()
@@ -237,5 +239,5 @@ app.on('before-quit', (e) => {
     app.quit()
     return
   }
-  killAllTerminals(); stopAnalyses(); stopMapServer(); releaseAwake(); releaseSystem()
+  killAllTerminals(); stopAnalyses(); stopMapServer(); stopProjectsWatch(); releaseAwake(); releaseSystem()
 })

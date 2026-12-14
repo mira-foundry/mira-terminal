@@ -7,17 +7,74 @@
   const toast = (text) => { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true }, 3200) }
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
-  // pairing : the QR code's address holds the token ; it is kept, then taken out of the address
-  const fromLink = new URLSearchParams(location.hash.slice(1)).get('t')
-  if (fromLink) { localStorage.setItem('mira-token', fromLink); history.replaceState(null, '', location.pathname) }
+  /* pairing : the QR code's address holds the token ; it is kept on the phone. An app added to an iPhone's home screen does
+     not share the browser's storage : in the browser the token stays in the address, and the manifest is asked with it
+     (core.mjs), so whichever address the phone gives the app, it starts paired. Inside the app it is taken out of the address */
+  const alone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
+  const tokenIn = (text) => { try { return new URLSearchParams(new URL(String(text).trim(), location.href).hash.slice(1)).get('t') || '' } catch { return '' } }
+  const fromLink = tokenIn(location.href)
+  if (fromLink) { localStorage.setItem('mira-token', fromLink); if (alone) history.replaceState(null, '', location.pathname) }
   const token = localStorage.getItem('mira-token')
-  const unpaired = () => { $('app').hidden = true; $('drawer').hidden = true; $('pair').hidden = false }
+  if (token) document.querySelector('link[rel=manifest]').href = `/manifest.webmanifest?t=${encodeURIComponent(token)}`
+  const unpaired = () => { $('app').hidden = true; $('drawer').hidden = true; $('pair').hidden = false; pairing() }
   if (!token) { unpaired(); return }
   $('app').hidden = false
 
+  /* paired from inside the app : a link pasted (or typed), or the QR code read by the camera where the phone can read one
+     (BarcodeDetector : Android ; an iPhone's browser has none, so there the link is copied from the Camera app) */
+  function pairing() {
+    const use = async (text) => {
+      const t = tokenIn(text)
+      if (!t) return toast('That is not a pairing link from Mira')
+      try {
+        const r = await fetch('/api/state', { headers: { authorization: `Bearer ${t}` } })
+        if (!r.ok) return toast(r.status === 401 ? 'This link is out of date: show the QR code in Mira again' : `Mira answered ${r.status}`)
+      } catch { return toast('Mira cannot be reached from this phone') }
+      localStorage.setItem('mira-token', t); location.replace('/')
+    }
+    $('pair-paste').onclick = async () => {
+      try { const text = await navigator.clipboard.readText(); if (tokenIn(text)) return use(text) } catch { /* no clipboard : the field */ }
+      $('pair-form').hidden = false; $('pair-input').focus()
+    }
+    $('pair-form').onsubmit = (e) => { e.preventDefault(); use($('pair-input').value) }
+    const can = 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia
+    $('pair-scan').hidden = !can
+    if (can) $('pair-tip').hidden = true
+    let stream = null
+    const stop = () => { stream?.getTracks().forEach((x) => x.stop()); stream = null; $('pair-cam').hidden = true }
+    $('pair-stop').onclick = stop
+    $('pair-scan').onclick = async () => {
+      try {
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] })
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+        const v = $('pair-video'); v.srcObject = stream; await v.play(); $('pair-cam').hidden = false
+        const look = async () => {
+          if (!stream) return
+          try { const found = (await detector.detect(v)).find((c) => tokenIn(c.rawValue)); if (found) { stop(); return use(found.rawValue) } } catch { /* the next frame */ }
+          setTimeout(look, 250)
+        }
+        look()
+      } catch { stop(); toast('The camera could not be opened: paste the link instead') }
+    }
+  }
+
+  /* Where the agents are : this computer (home, the address this app came from), or a server its agents went to when you
+     switched to your phone (elsewhere : the servers the computer named, with their own address and token). The app shows
+     one at a time ; it goes to the server when the computer cannot be reached and its agents are there, and back home when
+     the computer answers again with its agents back */
+  const home = { base: '', token, name: '' }
+  let host = home
+  let elsewhere = (() => { try { return JSON.parse(localStorage.getItem('mira-elsewhere') || '[]').filter((e) => e && /^https?:\/\//.test(e.url) && typeof e.token === 'string') } catch { return [] } })()
+  const keepElsewhere = (l) => { elsewhere = (l || []).filter((e) => e && /^https?:\/\/[A-Za-z0-9.:-]+$/.test(e.url) && typeof e.token === 'string'); localStorage.setItem('mira-elsewhere', JSON.stringify(elsewhere)) }
+  const call = (h, path, body, ms) => fetch(h.base + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${h.token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ms ? AbortSignal.timeout(ms) : undefined })
   const api = async (path, body) => {
-    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
-    if (r.status === 401) { localStorage.removeItem('mira-token'); unpaired(); throw new Error('unpaired') }
+    const h = host
+    const r = await call(h, path, body)
+    if (r.status === 401) {
+      if (h === home) { localStorage.removeItem('mira-token'); unpaired(); throw new Error('unpaired') }
+      // a server whose pairing changed : forgotten, back to the computer
+      keepElsewhere(elsewhere.filter((e) => e.url !== h.base)); goTo(home); throw new Error('That server no longer knows this phone')
+    }
     const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j
   }
   const AGENT = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'Copilot', grok: 'Grok', antigravity: 'Antigravity', shell: 'Terminal' }
@@ -51,6 +108,7 @@
   let fold = localStorage.getItem('mira-fold') === '1'                          // the whole list folded
   const ic = (id) => `<span class="ic a-${esc(id)}">${logo(id)}</span>`
   function drawSide() {
+    drawHosts()
     $('host').textContent = state.name
     $('live').className = `live ${online ? 'on' : ''}`
     $('status').textContent = online ? 'Connected' : 'Reconnecting…'
@@ -209,6 +267,7 @@
   async function load() {
     try {
       state = await api('/api/state'); working = new Set(state.working || [])
+      if (host === home) { home.name = state.name; keepElsewhere(state.elsewhere) }
       look(state.theme)
       if (current && !session()) current = null
       drawSide(); drawMain()
@@ -242,7 +301,7 @@
   const term = new Terminal({ fontFamily: css.getPropertyValue('--mira-font-code').trim() || 'Menlo, monospace', fontSize: 12, lineHeight: 1.15, cursorBlink: false, scrollback: 5000, allowProposedApi: true, theme: { background: css.getPropertyValue('--mira-bg').trim() || '#000' } })
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit)
   paint()
-  let opened = false, ws = null, queue = []
+  let opened = false, ws = null, queue = [], downSince = null
   // typed while the connection is away : kept a few seconds only (an Enter or an Esc sent a minute late would land on another question)
   const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); else queue.push({ m, at: Date.now() }) }
   let wait = 1500
@@ -255,9 +314,11 @@
     } else send({ t: 'attach', id: s.id, cols: 0, rows: 0 })
   }
   function connect() {
-    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?t=${encodeURIComponent(token)}`)
+    const h = host
+    ws = new WebSocket(h.base ? `${h.base.replace(/^http/, 'ws')}/ws?t=${encodeURIComponent(h.token)}` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?t=${encodeURIComponent(token)}`)
+    const mine = ws
     // back : the list of sessions is read again (it may have changed while away)
-    ws.onopen = () => { online = true; wait = 1500; load(); attach(); for (const q of queue.splice(0)) if (Date.now() - q.at < 5000) ws.send(JSON.stringify(q.m)) }
+    ws.onopen = () => { online = true; wait = 1500; if (h === home) downSince = null; load(); attach(); for (const q of queue.splice(0)) if (Date.now() - q.at < 5000) ws.send(JSON.stringify(q.m)) }
     ws.onmessage = (ev) => {
       const m = JSON.parse(ev.data)
       if (m.t === 'snapshot' && m.id === current && opened) { term.reset(); term.write(m.data) }
@@ -267,7 +328,13 @@
       else if (m.t === 'working') { const was = busy(current); working = new Set(m.ids); drawSide(); drawHead(); if (was !== busy(current)) { pollSoon(); drawThread() } }
     }
     // tried again a little later each time (up to 15 s), and no more once this phone is unpaired
-    ws.onclose = () => { online = false; drawSide(); if (!localStorage.getItem('mira-token')) return; setTimeout(connect, wait); wait = Math.min(15000, wait * 1.6) }
+    ws.onclose = () => {
+      if (ws !== mine) return   // a socket left behind when the app went to another machine
+      online = false; drawSide(); if (!localStorage.getItem('mira-token')) return
+      // the computer is not answering (asleep, closed) and its agents went to a server : the app follows them there
+      if (h === home && elsewhere.some((e) => e.away > 0)) { downSince ??= Date.now(); if (Date.now() - downSince > 5000) { const e = elsewhere.find((x) => x.away > 0); toast(`Your agents are on ${e.name}`); return goTo({ base: e.url, token: e.token, name: e.name }) } }
+      setTimeout(connect, wait); wait = Math.min(15000, wait * 1.6)
+    }
   }
   let resizing
   const refit = () => { const s = session(); if (!s || viewOf(s) !== 'term' || !opened) return; clearTimeout(resizing); resizing = setTimeout(() => { fit.fit(); send({ t: 'resize', id: s.id, cols: term.cols, rows: term.rows }) }, 120) }
@@ -434,6 +501,54 @@
         async (e) => { const b = e.target.closest('[data-task]'); if (!b) return; await api('/api/tasks/move', { project, id: b.dataset.task, status: b.dataset.to }); draw() })
     }
     try { await draw() } catch (e) { toast(e.message) }
+  }
+
+  /* ---------- this computer, or a server its agents went to ---------- */
+  function goTo(h) {
+    if (h.base === host.base) return
+    host = h
+    const old = ws; ws = null; try { old?.close() } catch { /* closed */ }
+    current = null; state = { name: h.name || state.name, projects: [], sessions: [], agents: [], tasks: false, working: [] }; working = new Set()
+    drawSide(); drawMain(); load(); connect()
+  }
+  // away on a server : the computer is asked now and then ; once it answers with its agents back, the app goes home
+  setInterval(async () => {
+    if (host === home || document.hidden) return
+    try {
+      const r = await call(home, '/api/state', null, 4000); if (!r.ok) return
+      const s = await r.json(); home.name = s.name; keepElsewhere(s.elsewhere); drawHosts()
+      if (!elsewhere.some((e) => e.url === host.base && e.away > 0)) { toast(`Back on ${s.name}`); goTo(home) }
+    } catch { /* still asleep */ }
+  }, 15000)
+  function drawHosts() {
+    $('side-leave').hidden = host !== home || !state.leave || elsewhere.some((e) => e.away > 0)
+    const list = elsewhere.filter((e) => e.away > 0 || e.url === host.base)
+    $('hosts').hidden = !list.length
+    $('hosts').innerHTML = [{ base: '', name: home.name || 'This computer', away: 0 }, ...list.map((e) => ({ base: e.url, name: e.name, away: e.away }))].map((x) =>
+      `<button class="srow ${x.base === host.base ? 'on' : ''}" data-host="${esc(x.base)}"><span class="ic">${x.base ? '<svg viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 100-9h-1.8A7 7 0 104 16.3"/></svg>' : '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'}</span><span class="nm">${esc(x.name)}</span>${x.away ? `<span class="meta">${x.away} agent${x.away === 1 ? '' : 's'}</span>` : ''}</button>`).join('')
+  }
+  $('hosts').onclick = (e) => {
+    const b = e.target.closest('[data-host]'); if (!b) return
+    const x = elsewhere.find((y) => y.url === b.dataset.host)
+    closeSide(); goTo(x ? { base: x.url, token: x.token, name: x.name } : home)
+  }
+  // the phone says it takes over : the computer moves its agents to its server, and the app goes there once they all are
+  $('side-leave').onclick = async () => {
+    closeSide()
+    try { const r = await api('/api/leave', {}); if (!r.ok) return toast(r.error || 'Mira could not switch') } catch (e) { return toast(e.message) }
+    toast('Moving your agents to the server…')
+    let seen = '', same = 0
+    for (let i = 0; i < 60 && host === home; i++) {
+      await new Promise((r) => setTimeout(r, 3000))
+      try {
+        const s = await api('/api/state'); keepElsewhere(s.elsewhere)
+        const key = JSON.stringify(elsewhere.map((e) => [e.url, e.away]))
+        same = key === seen ? same + 1 : 0; seen = key
+        // the agents there, and no more arriving for a few seconds : the app follows them
+        const e = elsewhere.find((x) => x.away > 0)
+        if (e && same >= 2) { toast(`Your agents are on ${e.name}: you can close your computer`); return goTo({ base: e.url, token: e.token, name: e.name }) }
+      } catch { /* the computer went to sleep : the socket's end takes the app there */ }
+    }
   }
 
   drawMain()

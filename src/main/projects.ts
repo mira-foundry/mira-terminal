@@ -1,12 +1,13 @@
 /* Projects: list kept in the app's data folder, adding a folder, cloning a repository, git init */
 import { writeWhole } from './atomic'
 import { app, dialog, ipcMain, BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { ensureStructureMap } from './structure'
 import { startAnalysis } from './analyse'
 import { noLinks } from './safepath'
+import { mergeFolders } from './folderlist'
 
 // trusted: this project may run its own code through Mira (map checks, automatic diagram) and its agents may work without asking,
 // for this path, until the user turns it off. The user's own work starts trusted, a repository cloned from elsewhere does not (see isClone)
@@ -18,6 +19,50 @@ export type ProjectFolder = { id: string; name: string; open: boolean }
 
 const file = () => join(app.getPath('userData'), 'projects.json')
 const foldersFile = () => join(app.getPath('userData'), 'project-folders.json')
+
+/* Another program may write these two files (a tool that adds projects) : the data folder is watched and the windows are told, so
+   the sidebar follows without a restart. The folder and not the files : such a tool writes a temporary file, then renames it.
+   seen : each file's text as the windows last heard of it, or as Mira last wrote it, so Mira's own writes tell nobody.
+   missed : Mira wrote over a change from outside before the windows heard of it (read, change, write) : they are told all the same */
+const seen = new Map<string, string>()
+let missed = false
+let watcher: FSWatcher | null = null
+let timer: NodeJS.Timeout | null = null
+const text = (f: string): string => { try { return readFileSync(f, 'utf8') } catch { return '' } }
+function write(f: string, data: string): void {
+  if (seen.has(f) && text(f) !== seen.get(f)) missed = true
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  writeWhole(f, data)
+  seen.set(f, data)
+}
+function check(): void {
+  timer = null
+  let changed = missed
+  missed = false
+  for (const f of [file(), foldersFile()]) { const t = text(f); if (t !== seen.get(f)) { seen.set(f, t); changed = true } }
+  if (changed) for (const w of BrowserWindow.getAllWindows()) w.webContents.send('projects:changed')
+}
+function watchLists(): void {
+  if (watcher) return
+  for (const f of [file(), foldersFile()]) seen.set(f, text(f))
+  const names = new Set([basename(file()), basename(foldersFile())])
+  try {
+    mkdirSync(app.getPath('userData'), { recursive: true })
+    // a burst of writes (both files, a temporary file then its rename) becomes one message
+    watcher = watch(app.getPath('userData'), (_ev, name) => { if ((!name || names.has(String(name))) && !timer) timer = setTimeout(check, 300) })
+    watcher.on('error', () => stopProjectsWatch())
+  } catch { /* a folder that cannot be watched : the list is read again when Mira starts, as before */ }
+}
+export function stopProjectsWatch(): void {
+  try { watcher?.close() } catch { /* already closed */ }
+  watcher = null
+  if (timer) clearTimeout(timer)
+  timer = null
+}
+// Settings, Erase : the list and its folders start empty again
+export function clearProjects(): void { write(file(), '[]'); write(foldersFile(), '[]') }
+// the folder ids each window was last given, or last saved : what tells a folder it removed from one it has not heard of yet
+const given = new Map<number, Set<string>>()
 export function loadFolders(): ProjectFolder[] {
   try {
     const l = JSON.parse(readFileSync(foldersFile(), 'utf8'))
@@ -35,10 +80,7 @@ export const listProjects = (): Project[] => load()
 // the page may only act on folders the user added through a dialog (open folder, clone)
 export const isKnown = (path: string): boolean => load().some((p) => p.path === path)
 export function isTrusted(path: string): boolean { return !!load().find((p) => p.path === path)?.trusted }
-function save(list: Project[]): void {
-  mkdirSync(app.getPath('userData'), { recursive: true })
-  writeWhole(file(), JSON.stringify(list, null, 1))
-}
+function save(list: Project[]): void { write(file(), JSON.stringify(list, null, 1)) }
 function idOf(path: string): string {
   let h = 0
   for (const c of path) h = (h * 31 + c.charCodeAt(0)) | 0
@@ -149,6 +191,7 @@ export function projectIcon(root: string): string {
 
 export function registerProjects(): void {
   applyTrustRule()
+  watchLists()
   ipcMain.handle('projects:icon', (_e, path: string) => (typeof path === 'string' && isKnown(path) ? projectIcon(path) : ''))
   // the git branch a folder of a known project is on (empty outside git)
   ipcMain.handle('projects:branch', (_e, dir: string) => {
@@ -231,15 +274,18 @@ export function registerProjects(): void {
   ipcMain.handle('projects:remove', (_e, id: string) => { save(load().filter((p) => p.id !== id)); return true })
 
   /* folders, to sort the sidebar's projects : only a name and an order, kept in Mira's data (the project folders on disk are not touched) */
-  ipcMain.handle('projects:folders', () => loadFolders())
-  // the whole list in its new order (added, renamed, opened or closed, removed) ; the projects of a removed folder go back to the list
-  ipcMain.handle('projects:saveFolders', (_e, folders: unknown) => {
+  ipcMain.handle('projects:folders', (e) => { const l = loadFolders(); given.set(e.sender.id, new Set(l.map((f) => f.id))); return l })
+  /* the whole list in its new order (added, renamed, opened or closed, removed) ; the projects of a removed folder go back to the list.
+     A folder another program added since this window last read the list is kept, with its projects (the window is told of it) */
+  ipcMain.handle('projects:saveFolders', (e, folders: unknown) => {
     if (!Array.isArray(folders)) return false
-    const clean: ProjectFolder[] = folders
+    const own: ProjectFolder[] = folders
       .filter((f): f is ProjectFolder => !!f && typeof f.id === 'string' && /^[\w-]{1,40}$/.test(f.id) && typeof f.name === 'string')
       .map((f) => ({ id: f.id, name: f.name.trim().slice(0, 80) || 'Folder', open: f.open !== false }))
-    mkdirSync(app.getPath('userData'), { recursive: true })
-    writeFileSync(foldersFile(), JSON.stringify(clean, null, 1))
+    const clean = mergeFolders(own, loadFolders(), given.get(e.sender.id) ?? new Set())
+    given.set(e.sender.id, new Set(own.map((f) => f.id)))
+    write(foldersFile(), JSON.stringify(clean, null, 1))
+    if (clean.length > own.length) missed = true
     const ids = new Set(clean.map((f) => f.id)), list = load()
     if (list.some((p) => p.folder && !ids.has(p.folder))) save(list.map((p) => (p.folder && !ids.has(p.folder) ? { ...p, folder: undefined } : p)))
     return true

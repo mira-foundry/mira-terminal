@@ -45,6 +45,43 @@ const sshRun = async (t: Target, command: string, timeout = 20000, more: string[
   return { ok: r.ok, out: r.out || r.err, err: r.err }
 }
 
+/* a tab's command for a session on the server, in tmux when the server has it (see servers:open) */
+function tmuxTab(s: Server, path: string | undefined, run: string, name: string): string {
+  const dir = path ? q(path) : '~'
+  const shell = `MIRA_CD="$PWD" PROMPT_COMMAND='[ -n "$MIRA_CD" ] && { cd "$MIRA_CD" 2>/dev/null; unset MIRA_CD; }' exec "\${SHELL:-/bin/sh}"`
+  const then = `cd ${dir} 2>/dev/null; ${run ? `${run}; ` : ''}${shell}`
+  const inner = `cd ${dir} 2>/dev/null || cd ~; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} -c "$PWD" ${q(then)} \\; set-option status off \\; set-option mouse on \\; set-option -s set-clipboard external; else ${run ? `${run}; ` : ''}${shell}; fi`
+  return `ssh -t ${argsText(of(s))} ${s.ssh} ${q(`bash -lc ${q(inner)}`)}`
+}
+/* a command on the server that may read a file on its input and print a long one (a conversation) */
+function sshFull(t: Target, command: string, input?: Buffer, timeout = 180000): Promise<{ ok: boolean; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const c = spawn('ssh', [...args(t), '-o', 'BatchMode=yes', t.dest, command], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const out: Buffer[] = [], err: Buffer[] = []
+    let size = 0
+    c.stdout.on('data', (b: Buffer) => { size += b.length; if (size > 512 * 2 ** 20) c.kill(); else out.push(b) })
+    c.stderr.on('data', (b: Buffer) => err.push(b))
+    const end = setTimeout(() => c.kill(), timeout)
+    c.on('error', () => { clearTimeout(end); resolve({ ok: false, out: '', err: 'ssh could not start' }) })
+    c.on('close', (code) => { clearTimeout(end); resolve({ ok: code === 0, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8') }) })
+    c.stdin.on('error', () => { /* the connection closed first : the exit code says it */ })
+    c.stdin.end(input ?? Buffer.alloc(0))
+  })
+}
+/* What Mira needs to move an agent's work to a server and back (handoff.ts) : a command there, git's way there over the same
+   SSH connection, and a tab's command for a tmux session there */
+export function serverAccess(id: string) {
+  const s = load().find((x) => x.id === id)
+  if (!s) return null
+  const t = of(s)
+  return {
+    name: s.name,
+    sh: (command: string, input?: Buffer) => sshFull(t, `bash -lc ${q(command)}`, input),
+    gitUrl: (path: string) => `ssh://${s.ssh}${path}`,
+    gitEnv: { GIT_SSH_COMMAND: ['ssh', ...args(t), '-o', 'BatchMode=yes'].map(word).join(' ') },
+    tab: (path: string, run: string, name: string) => tmuxTab(s, path, run, name)
+  }
+}
 /* What the user wrote or pasted, read as a server : an address (203.0.113.7), who@address, address:port, or the whole
    ssh command a provider shows (ssh root@203.0.113.7 -p 2222 -i ~/.ssh/key). Nothing a shell would read as more. */
 const TAKES_VALUE = new Set(['-o', '-F', '-J', '-L', '-R', '-D', '-b', '-c', '-e', '-m', '-S', '-W', '-w', '-E', '-I', '-Q', '-B'])
@@ -286,14 +323,14 @@ export function registerServers(): void {
   })
   /* mira-serve on a server already added (its agents followed from a phone, how full it is, projects sent to it) : the
      command that installs it, to run in a terminal tab (it may ask for sudo). It leaves a mark when it ends well */
-  ipcMain.handle('servers:install', async (_e, id: string) => {
+  ipcMain.handle('servers:install', async (_e, id: string, phone?: boolean) => {
     const s = load().find((x) => x.id === id)
     if (!s) return { error: 'Unknown server' }
     const { archive, script } = await pack()
     const t = of(s), at = s.ssh.lastIndexOf('@'), host = s.ssh.slice(at + 1)
     const to = `${s.ssh.slice(0, at + 1)}${host.includes(':') ? `[${host}]` : host}:`
     const scp = [...opts(), ...(t.port ? ['-P', String(t.port)] : []), ...(t.key ? ['-i', t.key] : [])].map(word).join(' ')
-    return { command: `scp ${scp} ${q(archive)} ${q(script)} ${word(to)} && ssh -t ${argsText(t)} ${s.ssh} ${q('rm -f ~/mira-serve/.ready; bash ~/mira-install.sh ~/mira-serve.tgz && touch ~/mira-serve/.ready; rm -f ~/mira-install.sh ~/mira-serve.tgz')}` }
+    return { command: `scp ${scp} ${q(archive)} ${q(script)} ${word(to)} && ssh -t ${argsText(t)} ${s.ssh} ${q(`rm -f ~/mira-serve/.ready; bash ~/mira-install.sh ~/mira-serve.tgz${phone === true ? ' phone' : ''} && touch ~/mira-serve/.ready; rm -f ~/mira-install.sh ~/mira-serve.tgz`)}` }
   })
   // asked again and again while that tab works : once the mark is there, the server's pairing code, addresses and agents are kept
   ipcMain.handle('servers:connect', async (_e, id: string) => {
@@ -306,6 +343,18 @@ export function registerServers(): void {
     const server: Server = { ...s, name: s.name || info.name, token: info.token, port: info.port, urls: info.urls ?? [], agents: info.agents ?? s.agents, plain: false }
     save(load().map((x) => (x.id === id ? server : x)))
     return { server: shown(server) }
+  })
+  /* what Switch to your phone needs on a server, each said apart for the setup's checklist : mira-serve, Claude Code
+     installed and signed in, tmux and git, Tailscale signed in. Read again while the setup runs */
+  ipcMain.handle('servers:phoneCheck', async (_e, id: string) => {
+    const s = load().find((x) => x.id === id)
+    if (!s) return null
+    const checks = ['test -f ~/mira-serve/.ready', 'command -v claude', 'test -f ~/.claude/.credentials.json', 'command -v tmux && command -v git', 'tailscale status']
+    // one Y or N a line, whatever a check prints ; Claude Code's own folder looked in too (its installer's)
+    const r = await sshRun(of(s), `bash -lc ${q('export PATH="$HOME/.local/bin:$PATH"; ' + checks.map((c) => `if { ${c}; } >/dev/null 2>&1; then echo Y; else echo N; fi`).join('; '))}`, 20000)
+    if (!r.ok && !/[YN]/.test(r.out)) return { reach: false, serve: false, claude: false, signedIn: false, tools: false, tailscale: false }
+    const [serve, claude, signedIn, tools, tailscale] = r.out.trim().split(/\s+/).map((x) => x === 'Y')
+    return { reach: true, serve, claude, signedIn, tools, tailscale }
   })
   // running, stopped or out of reach ; a plain server is running when it answers
   ipcMain.handle('servers:status', async (_e, id: string) => {
@@ -491,11 +540,7 @@ export function registerServers(): void {
        wheel then scrolls back through the session, where without it each notch reached the program as an arrow key
        (typed into a model's chat while it answered). A drag selects in tmux, and what is selected goes to this
        computer's clipboard (set-clipboard, read by the tab : see TerminalView) */
-    const dir = path ? q(path) : '~'
-    const shell = `MIRA_CD="$PWD" PROMPT_COMMAND='[ -n "$MIRA_CD" ] && { cd "$MIRA_CD" 2>/dev/null; unset MIRA_CD; }' exec "\${SHELL:-/bin/sh}"`
-    const then = `cd ${dir} 2>/dev/null; ${run ? `${run}; ` : ''}${shell}`
-    const inner = `cd ${dir} 2>/dev/null || cd ~; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s ${name} -c "$PWD" ${q(then)} \\; set-option status off \\; set-option mouse on \\; set-option -s set-clipboard external; else ${run ? `${run}; ` : ''}${shell}; fi`
-    return `ssh -t ${argsText(of(s))} ${s.ssh} ${q(`bash -lc ${q(inner)}`)}`
+    return tmuxTab(s, path, run, name)
   })
   // a terminal on the server (to sign in to an agent, or look around), as a command for a tab
   ipcMain.handle('servers:shell', (_e, id: string, run?: string) => {

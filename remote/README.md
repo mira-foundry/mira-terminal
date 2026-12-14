@@ -38,7 +38,7 @@ Without any, `mira-serve` lists the folders in `~/projects`, else your home fold
 node serve.mjs
 ```
 
-It prints one QR code per address. On your phone, scan the **Tailscale** one, then choose **Add to Home Screen**: Mira opens like an app. From there you see the sessions running on the server, open one, write to the agent, and start a new agent in a project.
+It prints one QR code per address. On your phone, scan the **Tailscale** one, then choose **Add to Home Screen**: Mira opens like an app, already paired. If it asks to pair, tap **Paste the link** after copying the code's link (on an iPhone, press and hold the link the Camera app shows, then **Copy Link**). From there you see the sessions running on the server, open one, write to the agent, and start a new agent in a project.
 
 `node serve.mjs pair` prints the codes again. `node serve.mjs reset` makes a new pairing code: phones paired before must scan again.
 

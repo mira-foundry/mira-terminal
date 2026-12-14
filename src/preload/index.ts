@@ -81,10 +81,17 @@ const mira = {
     save: (state: unknown) => ipcRenderer.invoke('session:store', state) as Promise<boolean>
   },
   // servers : machines where mira-serve keeps agents working while this computer is closed
+  // a Claude tab moved to a server and back (src/main/handoff.ts)
+  handoff: {
+    leave: (o: { server: string; cwd: string; root: string; session: string; mode?: string }) => ipcRenderer.invoke('handoff:leave', o) as Promise<{ id: string; path: string; server: string; phone: boolean; run: string } | { error: string }>,
+    open: (id: string) => ipcRenderer.invoke('handoff:open', id) as Promise<string | null>,
+    back: (id: string) => ipcRenderer.invoke('handoff:back', id) as Promise<({ state: 'applied' } | { state: 'kept'; branch: string; why: string }) & { cwd: string; session: string; mode: string } | { error: string }>
+  },
   servers: {
     list: () => ipcRenderer.invoke('servers:list') as Promise<{ id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }[]>,
     // mira-serve on a server already added : the command that installs it, for a terminal tab
-    install: (id: string) => ipcRenderer.invoke('servers:install', id) as Promise<{ command?: string; error?: string }>,
+    install: (id: string, phone?: boolean) => ipcRenderer.invoke('servers:install', id, phone) as Promise<{ command?: string; error?: string }>,
+    phoneCheck: (id: string) => ipcRenderer.invoke('servers:phoneCheck', id) as Promise<{ reach: boolean; serve: boolean; claude: boolean; signedIn: boolean; tools: boolean; tailscale: boolean } | null>,
     connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
     qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string; link: string; secure?: boolean }[]>,
@@ -249,6 +256,12 @@ const mira = {
     folders: () => ipcRenderer.invoke('projects:folders') as Promise<ProjectFolder[]>,
     saveFolders: (folders: ProjectFolder[]) => ipcRenderer.invoke('projects:saveFolders', folders) as Promise<boolean>,
     setFolder: (id: string, folder: string | null) => ipcRenderer.invoke('projects:setFolder', id, folder) as Promise<boolean>,
+    // the list or its folders were changed by another program
+    onChanged: (fn: () => void) => {
+      const h = () => fn()
+      ipcRenderer.on('projects:changed', h)
+      return () => { ipcRenderer.off('projects:changed', h) }
+    },
     onCloneProgress: (fn: (line: string) => void) => {
       const h = (_: unknown, l: string) => fn(l)
       ipcRenderer.on('projects:cloneProgress', h)

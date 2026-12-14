@@ -35,6 +35,11 @@ svg { width: calc(var(--gap) * 2.5); height: calc(var(--gap) * 2.5); fill: none;
 .pair { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: calc(var(--pad) * 2); text-align: center; }
 .pair .logo, .welcome .logo { width: calc(var(--tap) * 1.4); height: calc(var(--tap) * 1.4); border-radius: var(--mira-radius-lg); background: none; }
 .pair h1, .welcome h1 { margin: var(--pad) 0 var(--gap); font-size: var(--mira-heading-size); line-height: var(--mira-heading-line); letter-spacing: var(--mira-heading-tracking); }
+.pair-do, .pair-link { display: flex; gap: var(--gap); margin-top: calc(var(--pad) * 1.2); }
+.pair-link input { min-width: 0; flex: 1; height: calc(var(--tap) * .7); padding: 0 var(--gap); border: 1px solid var(--mira-line-strong); border-radius: var(--mira-radius); background: var(--mira-surface-1); color: var(--mira-text); font: inherit; font-size: var(--mira-body-size); }
+.pair .pair-tip { margin-top: calc(var(--pad) * 1.2); color: var(--mira-text-3); font-size: var(--mira-meta-size); }
+.pair-cam { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--pad); background: var(--mira-bg); }
+.pair-cam video { width: min(80vw, 22rem); aspect-ratio: 1; object-fit: cover; border-radius: var(--mira-radius-lg); background: var(--mira-surface-1); }
 .pair p, .welcome p { margin: 0; max-width: 22em; color: var(--mira-text-2); line-height: var(--mira-body-line); }
 
 /* the app */
@@ -132,6 +137,9 @@ img.pic { width: calc(var(--gap) * 2.25); height: calc(var(--gap) * 2.25); borde
 .drawer.open .side { transform: none; }
 .side-top { display: flex; align-items: center; gap: calc(var(--gap) * 1.25); padding: var(--gap) var(--pad) calc(var(--gap) * 1.5); }
 .host { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-hosts { display: flex; flex-direction: column; gap: 2px; padding: var(--gap) var(--gap) 0; }
+.side-hosts .srow.on { background: var(--mira-surface-2); }
+.side-hosts .srow .meta { margin-left: auto; color: var(--mira-text-3); font-size: var(--mira-meta-size); }
 .side-actions { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--gap); }
 .srow, .pname, .trow { display: flex; align-items: center; gap: calc(var(--gap) * 1.25); min-width: 0; height: calc(var(--tap) * .9); padding: 0 var(--gap); border-radius: var(--mira-radius-sm); color: var(--mira-text); text-align: left; transition: background .12s ease-out; }
 .srow:active, .pname:active, .trow:active { background: var(--mira-surface-2); }

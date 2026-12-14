@@ -21,7 +21,22 @@
   <section id="pair" class="pair" hidden>
     <img src="/icon-192.png" alt="" class="logo">
     <h1>Pair this phone</h1>
-    <p>In Mira on your computer, click where your agents run at the bottom right, turn on <b>Phone</b>, then scan the QR code with your camera.</p>
+    <p>In Mira on your computer, click where your agents run at the bottom right, turn on <b>Phone</b>, then scan the QR code.</p>
+    <div class="pair-do">
+      <button type="button" class="pill" id="pair-scan" hidden>Scan the QR code</button>
+      <button type="button" class="pill" id="pair-paste">Paste the link</button>
+    </div>
+    <!-- the link typed or pasted by hand, when the clipboard cannot be read -->
+    <form class="pair-link" id="pair-form" hidden>
+      <input id="pair-input" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/#t=…">
+      <button type="submit" class="pill">Pair</button>
+    </form>
+    <p class="pair-tip" id="pair-tip">On an iPhone: in the Camera app, press and hold the link under the QR code, choose <b>Copy Link</b>, then come back and tap <b>Paste the link</b>.</p>
+    <!-- the camera, while it looks for the code -->
+    <div class="pair-cam" id="pair-cam" hidden>
+      <video id="pair-video" playsinline muted></video>
+      <button type="button" class="pill" id="pair-stop">Cancel</button>
+    </div>
   </section>
 
   <!-- the app : the conversation in the middle, the sidebar slides in from the left -->
@@ -77,7 +92,11 @@
       <div class="side-actions">
         <button class="srow" id="side-new"><span class="ic" id="side-new-ic"></span>New agent</button>
         <button class="srow" id="side-term"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>New terminal</button>
+        <!-- the computer's agents go on on a server, and this phone follows them there -->
+        <button class="srow" id="side-leave" hidden><span class="ic"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg></span>Switch to your phone</button>
       </div>
+      <!-- where the agents are : this computer, and the servers its agents went to -->
+      <div class="side-hosts" id="hosts" hidden></div>
       <div class="sec"><button class="sec-t" id="side-fold">Projects<svg viewBox="0 0 8 8" class="tri"><path d="M1 2.2h6L4 6.2z"/></svg></button></div>
       <div class="side-list" id="projects"></div>
       <!-- what the machine, Mira and the terminals use now -->
