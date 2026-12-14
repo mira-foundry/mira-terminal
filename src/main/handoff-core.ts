@@ -75,7 +75,8 @@ export async function leave(remote: Remote, cwd: string, id: string, name: strin
   // the store and the folder on the server ; its home, to know the absolute paths
   const made = await remote.sh(`set -e; mkdir -p ~/mira-away; [ -d ~/mira-away/${name}.git ] || git init -q --bare ~/mira-away/${name}.git; cd ~/mira-away/${name}.git && pwd`)
   const store = made.out.trim().split('\n').pop() ?? ''
-  if (!made.ok || !store.startsWith('/')) throw new Error(`The server could not make a place for the project: ${made.err.trim() || made.out.trim()}`.trim())
+  // an absolute path : /home/… on a Linux server (C:/… when the tests play the server on Windows)
+  if (!made.ok || !/^(\/|[A-Za-z]:\/)/.test(store)) throw new Error(`The server could not make a place for the project: ${made.err.trim() || made.out.trim()}`.trim())
   const worktree = store.replace(/\.git$/, `-${id}`)
   await git(cwd, ['push', '-q', remote.gitUrl(store), `${snap}:refs/mira/away/${id}`], remote.gitEnv)
   /* the folder there : on the same commit, with the files changed here changed there too, not committed (read-tree goes
