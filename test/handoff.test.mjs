@@ -8,6 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { leave, comeBack, clean } from '../src/main/handoff-core.ts'
 
+// the server is a Linux machine : played here by a POSIX shell, which Windows does not have
+const posix = { skip: process.platform === 'win32' ? 'the test server is a POSIX shell' : false }
+
 const ME = { GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 't@t' }
 const sh = (cwd, cmd) => execFileSync('bash', ['-c', cmd], { cwd, env: { ...process.env, ...ME }, encoding: 'utf8' }).trim()
 
@@ -29,7 +32,7 @@ function world() {
 }
 const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null)
 
-test('leaving : the server gets the same commit and the same changed files, the user\'s project is untouched', async () => {
+test('leaving : the server gets the same commit and the same changed files, the user\'s project is untouched', posix, async () => {
   const w = world()
   try {
     // changed, new, deleted, and an ignored folder
@@ -48,7 +51,7 @@ test('leaving : the server gets the same commit and the same changed files, the 
   } finally { w.done() }
 })
 
-test('coming back with nothing changed here : the branch takes the server\'s commits, the files are the server\'s', async () => {
+test('coming back with nothing changed here : the branch takes the server\'s commits, the files are the server\'s', posix, async () => {
   const w = world()
   try {
     writeFileSync(join(w.mac, 'new.txt'), 'new\n'); rmSync(join(w.mac, 'c.txt'))
@@ -77,7 +80,7 @@ test('coming back with nothing changed here : the branch takes the server\'s com
   } finally { w.done() }
 })
 
-test('coming back after the project changed here : nothing here is touched, the server\'s work is on a branch', async () => {
+test('coming back after the project changed here : nothing here is touched, the server\'s work is on a branch', posix, async () => {
   const w = world()
   try {
     const a = await leave(w.remote, w.mac, 'ghi789', 'proj')
@@ -94,7 +97,7 @@ test('coming back after the project changed here : nothing here is touched, the 
   } finally { w.done() }
 })
 
-test('a folder that is not a repository, or has no commit, cannot leave', async () => {
+test('a folder that is not a repository, or has no commit, cannot leave', posix, async () => {
   const w = world()
   try {
     const plain = join(w.root, 'plain'); mkdirSync(plain)
