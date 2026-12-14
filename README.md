@@ -106,27 +106,67 @@ Several accounts for each agent, each with its usage. Click a meter for the deta
   <img src="docs/assets/readme-features/usage.jpg" alt="Usage meters for each agent account" width="100%" />
 </td>
 </tr>
-</table>
+<tr>
+<td width="50%" valign="middle">
 
 ### Your agents on your phone
 
 Pair your phone once with a QR code, and follow and answer every agent from it. The phone reaches Mira over Tailscale only, so everything between the two is encrypted, from any network. Add it to the Home Screen and it opens like an app. **Switch to your phone**: one button moves every Claude Code agent to a server, with its work and its conversation. The phone follows them there, and they come back when you open your computer.
 
+</td>
+<td width="50%">
+  <img src="docs/assets/readme-features/phone.jpg" alt="An agent's conversation in the phone app" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Agents that keep working on a server
 
 Add a virtual machine you rent, a VPS or a GPU machine, by the SSH command your provider gives you. Agents run there in tmux and keep going while your computer is closed, and you follow and answer them from your phone like the ones on your computer. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
+
+</td>
+<td width="50%">
+  <img src="docs/assets/readme-features/servers.jpg" alt="Two servers in the sidebar with their projects, and an agent running on one of them" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
 
 ### Your files next to your agents
 
 The Files panel shows the project's tree, and a file opens in a tab with the VS Code editor. Markdown notes too.
 
+</td>
+<td width="50%">
+  <img src="docs/assets/readme-features/files.jpg" alt="The files of a project and a file open in the editor" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Pull requests to review
 
 The Reviews page lists the pull requests open on GitHub, project by project, read with your own `gh`. One click opens an agent in the project to read and test one with you.
 
+</td>
+<td width="50%">
+  <img src="docs/assets/readme-features/reviews.jpg" alt="The Reviews page with the pull requests open in each project" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Everything your agents can use
 
 The Customize page shows the plugins, MCP servers, skills, subagents, rules, commands and hooks of Claude Code and Codex, read from their own settings, and which servers still wait for a sign-in.
+
+</td>
+<td width="50%">
+  <img src="docs/assets/readme-features/customize.jpg" alt="The Customize page with plugins, MCP servers and skills" width="100%" />
+</td>
+</tr>
+</table>
 
 ### And also
 
