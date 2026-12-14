@@ -13,22 +13,22 @@
 <h2 align="center">All in view. Your projects, agents and tasks.</h2>
 
 <p align="center">
-  A terminal made for coding agents. Run them side by side, see a live map of every project, and keep every task on one board, on your machine.
+  A terminal made for coding agents. Run them side by side, see a live diagram of every project, and keep every task on one board, on your machine.
 </p>
 
 <h3 align="center"><a href="https://www.mira-terminal.com"><ins>mira-terminal.com</ins></a> &nbsp;&nbsp; <a href="https://github.com/mira-foundry/mira-terminal/releases/latest"><ins>Download Mira</ins></a> &nbsp;&nbsp; <a href="https://www.mira-terminal.com/docs"><ins>Docs</ins></a> &nbsp;&nbsp; <a href="https://x.com/mira_terminal"><ins>X</ins></a> &nbsp;&nbsp; <a href="#features"><ins>See the features →</ins></a></h3>
 
 <p align="center">
-  <img src="docs/assets/readme-hero.jpg" alt="Mira Terminal with Claude Code, Codex and Gemini CLI in one window and the live map of the project on the right" width="960" />
+  <img src="docs/assets/readme-hero.jpg" alt="Mira Terminal with Claude Code, Codex and Gemini CLI in one window and the live diagram of the project on the right" width="960" />
 </p>
 
 ## Why Mira
 
-You run Claude Code in one terminal, Codex in another, and lose track of both. Mira puts every agent of every project in one window, draws the map of your code, and keeps the work on one board.
+You run Claude Code in one terminal, Codex in another, and lose track of both. Mira puts every agent of every project in one window, draws the diagram of your code, and keeps the work on one board.
 
 - **No server, no account, no key stored.** Mira is a window on the tools you already have. Your code goes to your agent, as in any terminal, and nowhere else.
-- **A map you can trust.** Every link on the map points to a line of code.
-- **One agent per branch.** Start from a block of the map, and that part of the project gets its own branch, terminal and agent.
+- **A diagram you can trust.** Every link on the diagram points to a line of code.
+- **One agent per branch.** Start from a block of the diagram, and that part of the project gets its own branch, terminal and agent.
 
 ## Features
 
@@ -36,13 +36,13 @@ You run Claude Code in one terminal, Codex in another, and lose track of both. M
 <tr>
 <td width="50%" valign="middle">
 
-### The project map
+### The project diagram
 
-Open a project and your own agent draws its architecture, whichever one you use: the apps, the services, the data and what moves between them. Each link is proven by a line of code, and the map stays up to date as the project moves. Click a block to start an agent on it.
+Open a project and your own agent draws its architecture, whichever one you use: the apps, the services, the data and what moves between them. Each link is proven by a line of code, and the diagram stays up to date as the project moves. Click a block to start an agent on it.
 
 </td>
 <td width="50%">
-  <picture><source srcset="docs/assets/readme-features/map.webp" type="image/webp"><img src="docs/assets/readme-features/map.poster.jpg" alt="The map of a project, with services and the links between them" width="100%" /></picture>
+  <picture><source srcset="docs/assets/readme-features/map.webp" type="image/webp"><img src="docs/assets/readme-features/map.poster.jpg" alt="The diagram of a project, with services and the links between them" width="100%" /></picture>
 </td>
 </tr>
 <tr>
@@ -62,7 +62,7 @@ Claude Code on top, Codex under it, Gemini in the next tab. Tabs, split panes an
 
 ### All your projects in one place
 
-Every project in the sidebar with its agents under it. A turning ring while an agent works, a green mark when it is done, a yellow one when it needs you. Hover a tab to read its last message.
+Every project in the sidebar with its agents under it. Sort them into folders, and see your servers there too, each with its projects and the tabs open on it. A turning ring while an agent works, a green mark when it is done, a yellow one when it needs you. Hover a tab to read its last message.
 
 </td>
 <td width="50%">
@@ -86,7 +86,7 @@ A board for all your projects, as a board, a list or a table. Hand a task to an 
 
 ### A message box that talks your way
 
-Type, paste a screenshot, drop a file or just speak. Dictation runs on your machine. The agent's own input stays in the terminal, so every command, shortcut and menu still works.
+Type, paste a screenshot, drop a file or just speak. Dictation runs on your machine. The mode and the model sit inside the box: pick what the agent may do without asking, and change the model for that conversation. The agent's own input stays in the terminal, so every command, shortcut and menu still works.
 
 </td>
 <td width="50%">
@@ -109,10 +109,17 @@ Several accounts for each agent, each with its usage. Click a meter for the deta
 
 ### And also
 
-- **Your agents on your phone.** Turn on the Phone page, scan its code, and follow and answer every agent from your phone, on your own network or through Tailscale. Add it to the Home Screen and it opens like an app.
-- **Agents that keep working on a server.** Add a VPS by the SSH command your provider gives you: agents run there in tmux and keep going while your computer is closed. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
+- **Your agents on your phone.** Pair your phone once with a QR code, and follow and answer every agent from it. The phone reaches Mira over Tailscale only, so everything between the two is encrypted, from any network. Add it to the Home Screen and it opens like an app.
+- **Switch to your phone.** One button moves every Claude Code agent to a server, with its work and its conversation. The phone follows them there, and they come back when you open your computer.
+- **Agents that keep working on a server.** Add a virtual machine you rent, a VPS or a GPU machine, by the SSH command your provider gives you. Agents run there in tmux and keep going while your computer is closed, and you follow and answer them from your phone like the ones on your computer. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
 - **Several agents in one project.** When an agent already works in a project, the next one gets its own copy of it, and its work comes back to the main branch when it is done.
 - **Tabs that come back.** Reopen Mira and every agent tab is back, each Claude Code tab in its own conversation, with your last exchanges on top.
+- **Everything your agents can use, in one list.** The Customize page shows the plugins, MCP servers, skills, subagents, rules, commands and hooks of Claude Code and Codex, read from their own settings, and which servers still wait for a sign-in.
+- **Your files next to your agents.** The Files panel shows the project's tree, and a file opens in a tab with the VS Code editor. Markdown notes too.
+- **Pull requests to review.** The Reviews page lists the pull requests open on GitHub, project by project, read with your own `gh`. One click opens an agent in the project to read and test one with you.
+- **One search for everything.** ⌘K finds actions, open tabs, projects, blocks of the diagram and agents.
+- **The ports open on your computer.** The status bar lists the programs that listen on a port, to open, copy or stop each one.
+- **Your colours.** Light, dark and high contrast themes, a tint of your choice, and the terminal palettes you know.
 
 ## Supported agents
 
@@ -156,7 +163,7 @@ Every release and its notes are on [GitHub Releases](https://github.com/mira-fou
 - **Windows:** when SmartScreen appears, choose **More info**, then **Run anyway**. Agents run in Git Bash, so install [Git for Windows](https://git-scm.com/download/win) first.
 - **Linux:** make the AppImage executable with `chmod +x Mira-Terminal-linux-x64.AppImage`, then run it.
 
-You also need at least one coding agent CLI installed and signed in, and Python 3 for the project map (on a Mac, macOS offers to install it with the Command Line Tools).
+You also need at least one coding agent CLI installed and signed in, and Python 3 for the project diagram (on a Mac, macOS offers to install it with the Command Line Tools).
 
 ### Build from source
 
@@ -188,22 +195,22 @@ The full documentation is at [mira-terminal.com/docs](https://www.mira-terminal.
 
 ## Trusted projects
 
-A repository can ship its own map, and a map can hold checks: shell commands and network calls. Mira never runs them, and never starts an agent on a project by itself, until you choose **Trust project**. Without trust you still get the map, the terminals and your agents.
+A repository can ship its own diagram, and a diagram can hold checks: shell commands and network calls. Mira never runs them, and never starts an agent on a project by itself, until you choose **Trust project**. Without trust you still get the diagram, the terminals and your agents.
 
-Trust belongs to a folder and stays after a `git pull`. Turn it off in **Settings › Privacy and security** before pulling code you have not read. The skill follows the same rule: the map server runs checks only when started with `--trust`.
+Trust belongs to a folder and stays after a `git pull`. Turn it off in **Settings › Privacy and security** before pulling code you have not read. The skill follows the same rule: the diagram server runs checks only when started with `--trust`.
 
-## The map without the app
+## The diagram without the app
 
-In the app, the map is drawn by your own agent: Claude Code, Codex, Gemini CLI, Cursor CLI, Copilot CLI or Grok CLI, the one you choose in Settings, or the first one installed. The same tools also work on their own, from this repository, with any of these agents and Python 3:
+In the app, the diagram is drawn by your own agent: Claude Code, Codex, Gemini CLI, Cursor CLI, Copilot CLI or Grok CLI, the one you choose in Settings, or the first one installed. The same tools also work on their own, from this repository, with any of these agents and Python 3:
 
 ```bash
-python3 skill/miraterminal/orchestrate.py --root /path/to/your/project --agent codex   # draw the map: claude, codex, gemini, cursor, copilot or grok
+python3 skill/miraterminal/orchestrate.py --root /path/to/your/project --agent codex   # draw the diagram: claude, codex, gemini, cursor, copilot or grok
 python3 skill/miraterminal/server.py --root /path/to/your/project                     # open it in your browser
 ```
 
-Add `--trust` to the server only for a project you trust: it lets the map's checks run (shell commands, network calls).
+Add `--trust` to the server only for a project you trust: it lets the diagram's checks run (shell commands, network calls).
 
-With Claude Code, the map is also a skill:
+With Claude Code, the diagram is also a skill:
 
 ```bash
 sh install.sh /path/to/your/project          # copy the skill into the project
@@ -211,16 +218,16 @@ sh install.sh /path/to/your/project --link   # or link it, to follow this reposi
 sh install.sh --global                       # or install it for every project
 ```
 
-Then run `/miraterminal` in Claude Code: it draws the map and opens it in your browser.
+Then run `/miraterminal` in Claude Code: it draws the diagram and opens it in your browser.
 
 ## How it is built
 
 | Folder | What lives there |
 |---|---|
-| `src/main` | Electron main process: windows, terminals (node-pty), projects, agents, map server, dictation |
+| `src/main` | Electron main process: windows, terminals (node-pty), projects, agents, diagram server, dictation |
 | `src/preload` | The bridge between the UI and the main process: only these functions are exposed |
 | `src/renderer` | The interface: React 19, Tailwind CSS 4, xterm.js, Monaco |
-| `skill/miraterminal` | The project map: indexer and server (Python), viewer (plain JavaScript, Three.js) |
+| `skill/miraterminal` | The project diagram: indexer and server (Python), viewer (plain JavaScript, Three.js) |
 | `board` | The task tools agents use for a project's board: a small local MCP server, no network |
 
 The look follows one small design system, described in [`DESIGN.md`](DESIGN.md): pure black, hairline borders, colour only for state.
