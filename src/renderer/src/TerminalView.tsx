@@ -137,6 +137,8 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
   const [above, setAbove] = useState<string[] | null>(null)
   const [status, setStatus] = useState<Status>({})
   const statusRef = useRef(status); statusRef.current = status
+  // Claude's model picker was opened from the box's button : its pick is for this conversation only ('sent' : until Enter is let go)
+  const sessionPick = useRef<boolean | 'sent'>(false)
   const viewRef = useRef(view); viewRef.current = view
   /* prompts skipped by a flag given when the agent started : only Claude Code shows it as a mode of its own and leaves it with
      Shift+Tab. For the others the flag holds whatever mode their footer names, until they are started again without it */
@@ -217,6 +219,22 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
     // drawn by the graphics card ; if it is lost or refused, the plain drawing comes back by itself
     try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); term.loadAddon(gl) } catch { /* no WebGL : plain drawing */ }
     term.attachCustomKeyEventHandler((ev) => {
+      /* Claude's model picker, opened from the box's button : Enter there would also save the pick as the default of every new
+         conversation. The pick is for this conversation, so Enter is sent as the picker's own "s" (use this session only).
+         Not on a row that opens more models, and not once the picker is gone */
+      if (ev.key === 'Enter' && sessionPick.current) {
+        if (sessionPick.current === 'sent') { if (ev.type === 'keyup') sessionPick.current = false; return false }
+        const b = term.buffer.active, lines: string[] = []
+        for (let r = 0; r < term.rows; r++) lines.push(b.getLine(b.baseY + r)?.translateToString(true) ?? '')
+        const at = lines.findIndex((l) => /\bs to use this session only\b/.test(l))
+        if (at < 0) sessionPick.current = false
+        else if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !lines.slice(0, at).some((l) => /^\s*❯\s+▸/.test(l))) {
+          ev.preventDefault()
+          if (ev.type === 'keydown') { term.input('s'); sessionPick.current = 'sent' }
+          return false
+        }
+      }
+      if (ev.key === 'Escape') sessionPick.current = false
       // ⌘+ ⌘- ⌘0 (Ctrl elsewhere) : this terminal's text only, not the whole window
       if ((isMac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey) && !ev.altKey && ['Equal', 'Minus', 'Digit0', 'NumpadAdd', 'NumpadSubtract', 'Numpad0'].includes(ev.code)) {
         ev.preventDefault()
@@ -226,10 +244,18 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
       // the keys of any text field : a new line with Shift+Enter, ⌘← ⌘→ ⌘⌫ ⌥⌫ on macOS (see editKey)
       const seq = editKey(ev, !!settingsNow()?.optionAsMeta)
       if (seq !== null) { ev.preventDefault(); if (ev.type === 'keydown') term.input(seq); return false }
-      // Windows and Linux : Ctrl+Shift+C copies, Ctrl+Shift+V pastes (Ctrl+C stays the shell's interrupt) ; macOS uses ⌘
-      if (isMac || !ev.ctrlKey || !ev.shiftKey || ev.altKey || ev.metaKey) return true
-      if (ev.code === 'KeyC' && term.hasSelection()) { ev.preventDefault(); if (ev.type === 'keydown') void navigator.clipboard.writeText(term.getSelection()); return false }
-      // the browser would paste a second time (Ctrl+Shift+V is also its own paste), skipping the multi-line check
+      /* Windows and Linux, as in Windows Terminal : Ctrl+C copies what is selected (with nothing selected it stays the
+         shell's interrupt), Ctrl+V pastes ; Ctrl+Shift+C and Ctrl+Shift+V too. macOS uses ⌘ */
+      if (isMac || !ev.ctrlKey || ev.altKey || ev.metaKey) return true
+      if (!ev.shiftKey && ev.code !== 'KeyC' && ev.code !== 'KeyV') return true
+      if (ev.code === 'KeyC') {
+        if (!term.hasSelection()) return true
+        ev.preventDefault()
+        // copied, and let go : the next Ctrl+C is an interrupt again
+        if (ev.type === 'keydown') { void navigator.clipboard.writeText(term.getSelection()); if (!ev.shiftKey) term.clearSelection() }
+        return false
+      }
+      // the browser would paste a second time (Ctrl+V and Ctrl+Shift+V are its own paste too), skipping the multi-line check
       if (ev.code === 'KeyV') {
         ev.preventDefault()
         const text = () => void navigator.clipboard.readText().then((t) => { if (t) { pasting.current = true; term.paste(t) } })
@@ -548,7 +574,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         {composer && raw && !short && <button onClick={() => setRaw(false)} title="Back to the message box" className="absolute top-2 right-3 z-10 flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 text-meta text-text-2 hover:text-text"><MessageSquare size={13} />Message box</button>}
       </div>
       </div>
-      {front && composer && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><Composer agent={composer.agent} view={view} status={status} mode={choices.length ? modeNow : undefined} modes={choices} onMode={pickMode} onTrust={choices.some((c) => c.off) ? perms?.trust : undefined} showFooter={cover?.height === null} focused={focus && active} paste={paste} keys={keys} focusTerm={() => api.current?.term.focus()} cwd={cwd} voice={voice} onRaw={() => setRaw(true)} /></div>}
+      {front && composer && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><Composer agent={composer.agent} view={view} status={status} mode={choices.length ? modeNow : undefined} modes={choices} onMode={pickMode} onTrust={choices.some((c) => c.off) ? perms?.trust : undefined} showFooter={cover?.height === null} focused={focus && active} paste={paste} keys={keys} onPickModel={composer.agent === 'claude' ? () => { sessionPick.current = true } : undefined} focusTerm={() => api.current?.term.focus()} cwd={cwd} voice={voice} onRaw={() => setRaw(true)} /></div>}
       {remote && chat && <div className="relative z-[1]" style={{ background: terminalTheme(st).background }}><ModelBox server={remote} model={chat.model} label={chat.label} focused={focus && active} write={keys} register={(f) => { boxAdd.current = f }} /></div>}
       {ring && <div className="pointer-events-none absolute inset-0 border border-warn" />}
       {dropOver && <div className="pointer-events-none absolute inset-1.5 z-[2] rounded-md border border-accent-line bg-accent-soft" />}

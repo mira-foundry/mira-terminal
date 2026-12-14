@@ -7,6 +7,7 @@
      node serve.mjs add <folder>    add a project folder
      node serve.mjs pair            print the QR code again
      node serve.mjs reset           a new pairing code (phones paired before must scan again)
+     node serve.mjs link            the address and token, as JSON (for Mira, when its agents come here)
 
    Options : --port 3788 --host 0.0.0.0 (MIRA_PORT, MIRA_HOST). Settings in ~/.mira-serve/config.json. */
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
@@ -20,6 +21,7 @@ import { readChat, CHAT_AGENTS } from './transcripts.mjs'
 import { measure } from './usage.mjs'
 import { reach } from './tailnet.mjs'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
 
 const DIR = join(homedir(), '.mira-serve'), CONF = join(DIR, 'config.json')
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
@@ -51,6 +53,8 @@ if (cmd === 'add') {
 }
 if (cmd === 'reset') { conf.token = newToken(); save(conf); console.log('New pairing code. Phones must scan again.'); await printQr(); process.exit(0) }
 if (cmd === 'pair') { await printQr(); process.exit(0) }
+// for Mira on a computer whose agents come here : the address a phone reaches this server at, and its pairing token (JSON)
+if (cmd === 'link') { const urls = await reach(port); console.log(JSON.stringify({ token: conf.token, urls: urls.map((u) => u.url) })); process.exit(0) }
 // for the Mira app (Add a server, Manage) : the addresses, the pairing code, the agents, and what the machine has room for
 if (cmd === 'info') {
   const { execSync, execFileSync } = await import('node:child_process')
@@ -114,7 +118,8 @@ function projects() {
   const root = join(homedir(), 'projects')
   if (!list.length && existsSync(root)) for (const n of readdirSync(root)) { const p = join(root, n); try { if (statSync(p).isDirectory() && !n.startsWith('.')) list.push(p) } catch { /* unreadable */ } }
   if (!list.length) list.push(homedir())
-  return list.map((p) => ({ name: basename(p), path: p }))
+  // with the agents moved here from a computer, each under its project's name (see adopt)
+  return [...list.map((p) => ({ name: basename(p), path: p })), ...[...sessions.values()].filter((s) => s.away).map((s) => ({ name: s.away, path: s.cwd }))]
 }
 
 // what a session printed lately : kept as the pieces it came in, joined only when a phone reads it or when it holds twice what is kept
@@ -125,11 +130,43 @@ const listeners = { data: new Set(), exit: new Set(), list: new Set() }
 const on = (k) => (cb) => { listeners[k].add(cb); return () => listeners[k].delete(cb) }
 const emit = (k, ...a) => { for (const cb of listeners[k]) try { cb(...a) } catch { /* a closed phone */ } }
 
+// a session : its terminal, and what it printed lately
+function keep(id, proc, info) {
+  const s = { proc, ...info, parts: [], len: 0, startedAt: Date.now() }
+  sessions.set(id, s)
+  proc.onData((d) => { s.parts.push(d); s.len += d.length; if (s.len > KEEP * 2) joined(s); emit('data', id, d) })
+  proc.onExit(() => { sessions.delete(id); emit('exit', id); emit('list') })
+  emit('list')
+  return id
+}
+
+/* Agents moved here from a computer (Mira's "Switch to your phone", src/main/handoff.ts) : each runs in a tmux session named
+   mira-away-<id>, which the computer joins over SSH. mira-serve joins it too, so a phone follows it ; ~/mira-away/<id>.json
+   says its project and its conversation. It leaves the list when the computer takes it back (the session ends) */
+const AWAY = join(homedir(), 'mira-away')
+function adopt() {
+  execFile('tmux', ['ls', '-F', '#{session_name}'], { timeout: 5000 }, (e, out) => {
+    if (e) return
+    for (const name of String(out).split('\n').map((x) => x.trim())) {
+      const m = /^mira-away-([a-z0-9]{6,20})$/.exec(name)
+      if (!m || sessions.has(`away-${m[1]}`)) continue
+      let meta = null
+      try { meta = JSON.parse(readFileSync(join(AWAY, `${m[1]}.json`), 'utf8')) } catch { continue }
+      if (typeof meta?.cwd !== 'string' || !existsSync(meta.cwd)) continue
+      const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal' }
+      delete env.TMUX
+      const proc = pty.spawn('tmux', ['attach-session', '-t', name], { name: 'xterm-256color', cols: 100, rows: 32, cwd: meta.cwd, env })
+      const project = typeof meta.name === 'string' ? meta.name : basename(meta.cwd)
+      keep(`away-${m[1]}`, proc, { agent: 'claude', cwd: meta.cwd, title: `Claude Code · ${project}`, session: typeof meta.session === 'string' ? meta.session : undefined, away: project })
+    }
+  })
+}
+
 const adapter = {
   name: () => hostname(),
   projects,
   agents: () => AGENTS.map(({ id, label }) => ({ id, label })),
-  sessions: () => [...sessions].map(([id, s]) => ({ id, agent: s.agent, cwd: s.cwd, title: s.title, chat: s.agent !== 'shell', screen: !CHAT_AGENTS.includes(s.agent) })),
+  sessions: () => [...sessions].map(([id, s]) => ({ id, agent: s.agent, cwd: s.cwd, title: s.title, chat: s.agent !== 'shell', screen: !CHAT_AGENTS.includes(s.agent), ...(s.away ? { project: s.cwd } : {}) })),
   chat: (id) => { const s = sessions.get(id); return s && CHAT_AGENTS.includes(s.agent) ? readChat({ key: id, agent: s.agent, cwd: s.cwd, session: s.session, startedAt: s.startedAt }) : null },
   snapshot: (id) => { const s = sessions.get(id); return s ? joined(s) : '' },
   size: (id) => { const p = sessions.get(id)?.proc; return p ? { cols: p.cols, rows: p.rows } : null },
@@ -143,13 +180,7 @@ const adapter = {
     const session = a.id === 'claude' ? randomUUID() : undefined
     const args = a.run ? ['-l', '-c', `${a.run}${session ? ` --session-id ${session}` : ''}; exec ${SHELL} -l`] : ['-l']
     const proc = pty.spawn(SHELL, args, { name: 'xterm-256color', cols: 100, rows: 32, cwd, env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal' } })
-    const id = `s${++seq}`
-    const s = { proc, agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, parts: [], len: 0, startedAt: Date.now(), session }
-    sessions.set(id, s)
-    proc.onData((d) => { s.parts.push(d); s.len += d.length; if (s.len > KEEP * 2) joined(s); emit('data', id, d) })
-    proc.onExit(() => { sessions.delete(id); emit('exit', id); emit('list') })
-    emit('list')
-    return id
+    return keep(`s${++seq}`, proc, { agent: a.id, cwd, title: `${a.label} · ${basename(cwd)}`, session })
   },
   onData: on('data'), onExit: on('exit'), onSessions: on('list'),
   usage: () => measure(process.pid, [...sessions].map(([id, s]) => ({ id, pid: s.proc.pid }))),
@@ -157,6 +188,7 @@ const adapter = {
   moveTask: (project, id, status) => projects().some((p) => p.path === project) && moveTask(project, id, status)
 }
 
+adopt(); setInterval(adopt, 4000)
 try {
   const r = await startRemote({ adapter, port, host, token: conf.token })
   console.log(`Mira is serving ${hostname()} on port ${r.port}. Projects: ${projects().map((p) => p.name).join(', ')}`)

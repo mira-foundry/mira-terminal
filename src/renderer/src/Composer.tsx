@@ -88,11 +88,13 @@ function Footer({ lines, hide }: { lines: Span[][]; /* a part Mira's own buttons
   )
 }
 
-export function Composer({ agent, view, status, mode, modes, onMode, onTrust, focused, showFooter, paste, keys, focusTerm, cwd, voice, onRaw }: {
+export function Composer({ agent, view, status, mode, modes, onMode, onTrust, onPickModel, focused, showFooter, paste, keys, focusTerm, cwd, voice, onRaw }: {
   agent: string; view: InputView | null; status: Status; focused: boolean; showFooter?: boolean; paste: (t: string) => void; keys: (seq: string) => void
   focusTerm: () => void; cwd?: string; voice: 'off' | 'listening' | 'working'; onRaw: () => void
   // the permission mode in use, the ones that can be picked, and the pick
   mode?: string; modes?: ModeChoice[]; onMode?: (key: string) => void
+  // the agent's model picker is about to open from the button : where the agent can, the pick is kept to this conversation
+  onPickModel?: () => void
   // some modes wait for the project to be trusted : the menu ends with the line that trusts it
   onTrust?: () => void
 }) {
@@ -266,7 +268,7 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, fo
       className={`grid shrink-0 place-items-center disabled:bg-surface-3 disabled:text-text-3 ${agent === 'claude' ? 'bg-[var(--mira-agent-claude)] text-white hover:brightness-110' : 'bg-accent text-accent-text hover:bg-accent-hover'} ${pill ? 'h-8 w-8 rounded-full' : 'h-7 w-7 rounded-md'}`}><ArrowUp size={16} strokeWidth={2} /></button>
   )
   const model = status.model && (
-    <button onClick={() => { paste('/model'); keys('\r'); focusTerm() }} title="Change the model"
+    <button onClick={() => { onPickModel?.(); paste('/model'); keys('\r'); focusTerm() }} title={onPickModel ? 'Change the model, for this conversation only' : 'Change the model'}
       className={`flex shrink-0 items-center gap-1 text-body hover:text-text ${pill ? 'h-8 rounded-full pr-2 pl-3 text-text-2 hover:bg-surface-3' : 'h-7 rounded-md px-2 text-text hover:bg-surface-3'}`}>
       {/* the model's name only : its effort is in the agent's own /model menu */}
       {status.model}<ChevronDown size={13} className="text-text-3" />

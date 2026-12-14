@@ -27,7 +27,7 @@ export const AGENTS = [
 ] as const
 
 // what each permission mode adds to an agent's command line (from each agent's own docs)
-const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'auto' | 'yolo', string[]>>> = {
+export const FLAGS: Record<string, Partial<Record<'default' | 'edits' | 'plan' | 'auto' | 'yolo', string[]>>> = {
   claude: { edits: ['--permission-mode', 'acceptEdits'], plan: ['--permission-mode', 'plan'], auto: ['--permission-mode', 'auto'], yolo: ['--dangerously-skip-permissions'] },
   // Codex 0.174 dropped --full-auto : the same thing, written out (writes in the project, asks when it needs more)
   codex: { edits: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], auto: ['--sandbox', 'workspace-write', '--ask-for-approval', 'never'], yolo: ['--dangerously-bypass-approvals-and-sandbox'] },

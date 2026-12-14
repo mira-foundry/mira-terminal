@@ -14,6 +14,8 @@ import { measure } from '../../remote/usage.mjs'
 import { reach, unserve } from '../../remote/tailnet.mjs'
 import { activeDir } from './accounts'
 import { applySettings, getSettings, whenSaved } from './settings'
+import { awayServers } from './handoff'
+import { listServers } from './servers'
 import { listProjects, loadFolders, projectIcon } from './projects'
 import { AGENTS } from './agents'
 import { copiesHome } from './copies'
@@ -80,6 +82,15 @@ const adapter = {
   onExit: (cb: (id: string) => void) => listenTerminals.exit(cb),
   onSessions: (cb: () => void) => listenTerminals.list(cb),
   theme: () => look,
+  // the phone's "Switch to your phone" : the window moves the agents (App.tsx, switchToPhone), the phone then follows them
+  leave: async () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return { ok: false, error: 'Mira has no window open' }
+    if (!listServers().some((s) => !s.plain && s.agents?.claude)) { win.webContents.send('app:menu', 'phone-leave'); return { ok: false, error: `Set up Switch to your phone on your computer first: Mira opened it there` } }
+    win.webContents.send('app:menu', 'phone-leave')
+    return { ok: true }
+  },
+  elsewhere: () => awayServers(),
   usage: () => measure(process.pid, allTerminals()),
   tasks: (project: string) => (listProjects().some((p) => p.path === project) ? listTasks(project) : []),
   moveTask: (project: string, id: string, status: string) => listProjects().some((p) => p.path === project) && moveTask(project, id, status)

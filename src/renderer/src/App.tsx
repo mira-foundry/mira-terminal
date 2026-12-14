@@ -3,6 +3,7 @@ import { isVoiceKey, keyLabel, parseKey } from './voicekey'
 import { COMPUTER, WhereAgentsRun } from './WhereAgentsRun'
 import { SideServers, RemoteIcon, remoteLabel } from './SideServers'
 import { AddServer } from './AddServer'
+import { PhoneSetup, PHONE_SERVER, phoneReady } from './PhoneSetup'
 import { ManageServer } from './ManageServer'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOff, ChevronLeft, ChevronRight, ChevronsRight, ShieldOff, ListTodo, GitPullRequest, FolderOpen, GitBranch, Map as MapIcon, PanelLeft, Plus, FolderPlus, FileText, FileCode2, Search, Settings as Gear, Moon, Sun, Puzzle, Mic, SquareTerminal, Smartphone, Sparkles, Maximize2, ArrowUp, X } from 'lucide-react'
@@ -40,7 +41,7 @@ type Block = { id: string; label: string; color?: string; dir: string; kind?: st
 type Picked = Block & { kindLabel?: string; summary?: string; status?: string; statusLabel?: string; todos?: number; files?: string[]; parts?: number }
 // agents whose own hooks tell Mira when a turn is done (src/main/agents.ts) ; for the others Mira reads it on screen
 const HOOKED_DONE = new Set(['claude', 'codex'])
-type TermTab = { key: number; title: string; gen?: number; move?: boolean; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; quiet?: boolean; seen?: boolean
+type TermTab = { key: number; title: string; gen?: number; move?: boolean; away?: string; remote?: { server: string; path?: string; agent?: string; job?: boolean }; since?: number; live?: string; session?: string; mode?: string; task?: string; cwd?: string; run?: string; done?: string; projectId?: string; block?: Block; agent?: string; note?: string; yolo?: boolean; file?: string; dirty?: boolean; status?: 'working' | 'needs' | 'done'; quiet?: boolean; seen?: boolean
   /* the agent works in its own copy of the project (cwd is that copy, src/main/copies.ts) */
   copy?: boolean
   /* its last 3 exchanges (your message, the agent's answer), kept between launches ; prev : those of the last launch, shown on reopening */
@@ -66,6 +67,18 @@ export function App() {
   // the projects list scrolls while a project or a folder is dragged near its edges
   const sideList = useDragScroll()
   useEffect(() => { void window.mira.projects.folders().then(setFolders) }, [])
+  /* another program changed the list or its folders : both are read again. The open project stays open (even one taken off the
+     list), and a folder already shown keeps the way it is, open or closed */
+  useEffect(() => window.mira.projects.onChanged(() => {
+    void window.mira.projects.folders().then((l) => setFolders((old) => {
+      const was = new Map(old.map((f) => [f.id, f.open]))
+      return l.map((f) => ({ ...f, open: was.get(f.id) ?? f.open }))
+    }))
+    void window.mira.projects.list().then((l) => {
+      setProjects(l)
+      setCurrent((c) => { const q = c && l.find((x) => x.id === c.id); return q && JSON.stringify(q) !== JSON.stringify(c) ? q : c })
+    })
+  }), [])
   const saveFolders = (l: ProjectFolder[]) => {
     setFolders(l); void window.mira.projects.saveFolders(l)
     const ids = new Set(l.map((f) => f.id))
@@ -101,7 +114,9 @@ export function App() {
   // the pages of the sidebar's top : every project's to-do, the pull requests to review
   const [page, setPage] = useState<'todo' | 'reviews' | 'phone' | null>(null)
   // false, or where Add a server was opened from : Remote projects (the machine shows there) or the phone (it does not)
-  const [addServer, setAddServer] = useState<false | 'remote' | 'phone'>(false)
+  const [addServer, setAddServer] = useState<false | 'remote' | 'phone' | 'setup'>(false)
+  // Switch to your phone's setup : open, and the server it starts on (one just added)
+  const [phoneSetup, setPhoneSetup] = useState<false | { start?: string }>(false)
   const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
   // Settings › Phone & servers opens these windows too
   useEffect(() => {
@@ -172,6 +187,8 @@ export function App() {
         const back = (await Promise.all(kept.map(async (t) => {
           // a tab on a server joins its tmux session again (dropped when the server was removed from Mira)
           if (t.remote?.job) return null
+          // a Claude tab moved to a server (Leave) joins its session there again ; Mira's record of it gone, it is dropped
+          if (t.away) { const c = await window.mira.handoff.open(t.away); return c ? { ...t, run: c } : null }
           if (t.remote) { const c = await window.mira.servers.open(t.remote.server, t.remote.path, t.remote.agent); return c ? { ...t, run: c } : null }
           // the last exchanges of its previous session come back on top of it (not for a plain terminal)
           if (!s.keepRecap) t = { ...t, recap: undefined }
@@ -648,6 +665,84 @@ export function App() {
     ptys.current.delete(t.key)
     setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: c.command, mode: c.mode, yolo: c.mode === 'yolo', gen: (y.gen ?? 0) + 1, status: undefined } : y)))
   }
+  /* Switching to the phone : every Claude tab goes on on a server (its work and its conversation go with it, handoff.ts),
+     where it keeps working with this computer asleep and the phone can follow it. One working, or asking something, leaves
+     as soon as its turn is over ; then Mira says this computer can be closed */
+  const [goingTo, setGoingTo] = useState<{ server: string; name: string } | null>(null)
+  const [leaving, setLeaving] = useState(false)
+  const moving = useRef(new Set<number>())
+  // the server a phone cannot reach (no mira-serve, or no Tailscale there) : said once they are all there
+  const noPhone = useRef('')
+  const canLeave = (t: TermTab) => t.agent === 'claude' && !!t.session && !t.remote && !t.done && !t.block
+  const busyNow = (t: TermTab) => t.status === 'working' || t.status === 'needs'
+  const sendAway = async (t: TermTab, server: string): Promise<boolean> => {
+    const root = projects.find((p) => p.id === t.projectId)?.path
+    if (!root || moving.current.has(t.key)) return true
+    moving.current.add(t.key)
+    try {
+      const r = await window.mira.handoff.leave({ server, cwd: t.cwd ?? root, root, session: t.session!, mode: t.mode })
+      if ('error' in r) { say(r.error, 8000); return false }
+      if (!r.phone) noPhone.current = r.server
+      ptys.current.delete(t.key)
+      setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: r.run, away: r.id, remote: { server, path: r.path, agent: 'claude' }, gen: (y.gen ?? 0) + 1, status: undefined } : y)))
+      return true
+    } finally { moving.current.delete(t.key) }
+  }
+  const switchToPhone = (server: string, name: string) => {
+    localStorage.setItem(PHONE_SERVER, server)
+    if (!tabs.some(canLeave)) { say(tabs.some((t) => t.away) ? `Your agents are already on ${name}` : 'No Claude agent to move', 4000); return }
+    setGoingTo({ server, name })
+  }
+  useEffect(() => {
+    if (!goingTo) return
+    const left = tabs.filter(canLeave)
+    if (!left.length) {
+      setLeaving(false); setGoingTo(null)
+      say(noPhone.current ? `Your agents are on ${goingTo.name}, but your phone cannot reach it: install Tailscale there and set it up for the phone (Manage)` : `Your agents are on ${goingTo.name}: you can close this ${COMPUTER}`, 10000)
+      noPhone.current = ''
+      return
+    }
+    const ready = left.filter((t) => !busyNow(t) && !moving.current.has(t.key))
+    if (!ready.length) return
+    setLeaving(true)
+    void (async () => {
+      for (const t of ready) {
+        say(`Moving ${t.title} to ${goingTo.name}…`, 60000)
+        if (!(await sendAway(t, goingTo.server))) { setGoingTo(null); setLeaving(false); return }
+      }
+      setLeaving(false)
+    })()
+  }, [goingTo, tabs])
+  // back at this computer (it woke up, or was unlocked) with agents away : one click brings them back
+  const [wake, setWake] = useState(false)
+  useEffect(() => window.mira.onMenu((a) => { if (a === 'away-wake') setWake(true) }), [])
+  // the phone asked to switch to it : to the server used last time, else the first one
+  const phoneLeave = useRef<() => void>(() => {})
+  phoneLeave.current = () => void window.mira.servers.list().then((l) => {
+    const ready = l.filter(phoneReady)
+    const s = ready.find((x) => x.id === localStorage.getItem(PHONE_SERVER)) ?? ready[0]
+    if (s) switchToPhone(s.id, s.name); else setPhoneSetup({})
+  })
+  useEffect(() => window.mira.onMenu((a) => { if (a === 'phone-leave') phoneLeave.current() }), [])
+  // Back here : each away tab's work and conversation come back, and it starts here again on that conversation
+  const bringBack = async () => {
+    setWake(false)
+    const away = tabs.filter((t) => t.away)
+    if (!away.length) return
+    setLeaving(true)
+    for (const t of away) {
+      say(`Bringing ${t.title} back…`, 60000)
+      const r = await window.mira.handoff.back(t.away!)
+      if ('error' in r) { say(r.error, 8000); setLeaving(false); return }
+      const root = projects.find((p) => p.id === t.projectId)?.path
+      const c = await window.mira.agents.command('claude', root, { id: r.session, resume: true, mode: r.mode, copy: t.copy ? t.cwd : undefined })
+      ptys.current.delete(t.key)
+      setTabs((l) => l.map((y) => (y.key === t.key ? { ...y, run: c?.command, away: undefined, remote: undefined, mode: c?.mode ?? y.mode, yolo: c?.mode === 'yolo', gen: (y.gen ?? 0) + 1, status: undefined } : y)))
+      if (r.state === 'kept') say(`${r.why}: the server's work is on the branch ${r.branch}, your files are as they were`, 12000)
+    }
+    setLeaving(false)
+    if (away.length) say(`Back on this ${COMPUTER}`, 4000)
+  }
   useEffect(() => {
     const moved = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== 'claude') return
@@ -1063,7 +1158,7 @@ export function App() {
         <span className="ml-auto" />
         {/* no dots : what is on is said in white, what is off stays grey */}
         {/* where the agents run : this computer (and a phone), or a server ; keeping awake and pairing live in its panel */}
-        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} onAddServer={() => setAddServer('phone')} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
+        {st?.showAwake !== false && <WhereAgentsRun st={st} agents={tabs.filter((t) => t.agent).length} movable={tabs.filter(canLeave).length} away={tabs.filter((t) => t.away).length} busy={leaving} going={goingTo ? { name: goingTo.name, waiting: tabs.filter((t) => canLeave(t) && busyNow(t)).length } : null} onLeave={switchToPhone} onCancelLeave={() => setGoingTo(null)} onBack={() => void bringBack()} onSetupPhone={() => setPhoneSetup({})} onAddServer={() => setAddServer('phone')} onManage={setManage} onSettings={() => { setSettingsSection('phone'); setSettingsOpen(true) }} />}
         {st && st.showTheme !== false && <ThemeSwitch theme={st.theme} />}
         {st?.showPorts !== false && <PortsMeter />}
         {/* the network is only spoken of when it is gone */}
@@ -1078,7 +1173,8 @@ export function App() {
       {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => runOnServer(manage.id, command, title)} />}
       {/* a server just added shows open in the sidebar, with a terminal on it : its own space, outside the local projects */}
       {/* from Remote projects : it shows there with a terminal on it ; for the phone : its Manage window, to set it up */}
-      {addServer && <AddServer remote={addServer === 'remote'} onClose={() => setAddServer(false)} onAdded={(s) => { const from = addServer; setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); if (from === 'remote') void openOnServer(s); else setManage({ id: s.id, name: s.name }) }} />}
+      {addServer && <AddServer remote={addServer === 'remote'} onClose={() => setAddServer(false)} onAdded={(s) => { const from = addServer; setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); if (from === 'remote') void openOnServer(s); else if (from === 'setup') setPhoneSetup({ start: s.id }); else setManage({ id: s.id, name: s.name }) }} />}
+      {phoneSetup && !addServer && <PhoneSetup start={phoneSetup.start} onClose={() => { setPhoneSetup(false); window.dispatchEvent(new Event('mira-servers-changed')) }} onAddServer={() => setAddServer('setup')} onRun={(id, command, title) => runOnServer(id, command, title)} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length
         return (
@@ -1153,6 +1249,13 @@ export function App() {
       {voice !== 'off' && !dictatesInBox() && (
         <div className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-line-strong bg-bg px-4 py-2 text-body text-text shadow-[var(--mira-shadow-float)]">
           {voice === 'listening' ? <><i className="h-2 w-2 animate-pulse rounded-full bg-bad" />Listening<span className="text-text-3">{st?.voiceMode === 'hold' ? `release ${keyLabel(st?.voiceKey)} to stop` : `${keyLabel(st?.voiceKey)} to stop`}</span></> : <>Writing</>}
+        </div>
+      )}
+      {wake && tabs.some((t) => t.away) && !leaving && (
+        <div className="fixed bottom-10 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-md border border-line-strong bg-bg py-1.5 pr-1.5 pl-3 text-body text-text shadow-[var(--mira-shadow-float)]">
+          <span>{tabs.filter((t) => t.away).length} agent{tabs.filter((t) => t.away).length === 1 ? ' is' : 's are'} on your server</span>
+          <button onClick={() => void bringBack()} className="h-7 rounded-md bg-accent px-2.5 text-accent-text hover:bg-accent-hover">Bring back here</button>
+          <button onClick={() => setWake(false)} className="h-7 rounded-md px-2 text-text-2 hover:bg-surface-2 hover:text-text">Not now</button>
         </div>
       )}
       {toast && <div className="pointer-events-none fixed bottom-10 left-1/2 -translate-x-1/2 max-w-[min(640px,90vw)] rounded-md border border-line-strong bg-bg px-3 py-1.5 text-body text-text shadow-[var(--mira-shadow-float)]">{toast}</div>}

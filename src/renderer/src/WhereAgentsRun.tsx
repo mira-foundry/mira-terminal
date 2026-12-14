@@ -3,7 +3,8 @@
    Settings › Phone & servers. */
 import { every } from './every'
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Cloud, Coffee, Laptop, Link, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
+import { Check, ChevronRight, Cloud, Coffee, Laptop, Link, Loader2, Plus, QrCode, Settings2, Smartphone } from 'lucide-react'
+import { PHONE_MODE, PHONE_SERVER, phoneReady } from './PhoneSetup'
 import type { Settings } from '../../preload'
 import { isMac } from './platform'
 
@@ -109,7 +110,8 @@ export function QrCodes({ urls, big, server }: { urls: { kind: string; url: stri
   return <div className="flex flex-col gap-4">{urls.map((u) => <PairLink key={u.url} u={u} big={big} server={server} />)}</div>
 }
 
-export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }: { st: Settings | null; agents: number; onAddServer: () => void; onManage: (s: { id: string; name: string }) => void; onSettings: () => void }) {
+/* movable : the Claude tabs that can leave for a server ; away : those on a server now (Leave, handoff.ts) ; busy : one is moving */
+export function WhereAgentsRun({ st, agents, movable = 0, away = 0, busy = false, going = null, onLeave, onCancelLeave, onBack, onSetupPhone, onAddServer, onManage, onSettings }: { st: Settings | null; agents: number; movable?: number; away?: number; busy?: boolean; going?: { name: string; waiting: number } | null; onLeave?: (server: string, name: string) => void; onCancelLeave?: () => void; onBack?: () => void; onSetupPhone?: () => void; onAddServer: () => void; onManage: (s: { id: string; name: string }) => void; onSettings: () => void }) {
   const [open, setOpen] = useState(false)
   const [codes, setCodes] = useState(false)
   const [info, setInfo] = useState<Info | null>(null)
@@ -133,8 +135,12 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
   const phones = info?.phones ?? 0
   const awake = st?.keepAwake ?? 'agents'
   const up = servers.find((x) => state[x.id] === 'running')
-  const label = up ? up.name : `This ${COMPUTER}${phones ? ` · ${phones} phone${phones === 1 ? '' : 's'}` : ''}`
+  const label = `${up ? up.name : `This ${COMPUTER}${phones ? ` · ${phones} phone${phones === 1 ? '' : 's'}` : ''}`}${away ? ` · ${away} away` : ''}`
   const go = (f: () => void) => () => { setOpen(false); f() }
+  // the servers ready for Switch to your phone, and the one it uses (chosen last, else the first)
+  const [pick, setPick] = useState(() => localStorage.getItem(PHONE_SERVER) ?? '')
+  const ready = servers.filter(phoneReady)
+  const target = ready.find((x) => x.id === pick) ?? ready[0]
 
   return (
     <div ref={box} className="relative">
@@ -149,6 +155,45 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
           <div className="flex items-center gap-2 px-2.5 pt-2 pb-1">
             <span className="mira-label">{up ? `This ${COMPUTER} and ${up.name}` : `This ${COMPUTER}`}</span>
             <span className="ml-auto text-meta text-text-3 tnum" title={up ? `${up.name} keeps its agents working while this ${COMPUTER} is closed.` : `Agents stop if this ${COMPUTER} sleeps or is closed.`}>{agents} agent{agents === 1 ? '' : 's'}</span>
+          </div>
+
+          {/* Switch to your phone : one button. Every Claude agent goes on on the server chosen for it, and the phone follows
+              them ; back here, they come back. No server ready for it yet : the button sets one up (PhoneSetup) */}
+          <div className="px-1 pt-1 pb-1.5">
+            {going ? (
+              <div className="flex items-center gap-2.5 rounded-sm bg-surface-1 px-2.5 py-2">
+                <Loader2 size={14} className="shrink-0 animate-spin text-text-3" />
+                <span className="flex-1 text-text-2">{going.waiting ? `${going.waiting} agent${going.waiting === 1 ? '' : 's'} finishing ${going.waiting === 1 ? 'its' : 'their'} turn, then moving to ${going.name}` : `Moving your agents to ${going.name}…`}</span>
+                {onCancelLeave && <button onClick={onCancelLeave} className="h-6 rounded-xs px-1.5 text-meta text-text-3 hover:bg-surface-2 hover:text-text">Cancel</button>}
+              </div>
+            ) : away > 0 && onBack ? (
+              <button disabled={busy} onClick={go(onBack)} className="flex w-full items-center gap-2.5 rounded-sm bg-accent px-2.5 py-2 text-left text-accent-text hover:bg-accent-hover disabled:opacity-50" title={`Their work and their conversation come back to this ${COMPUTER}. If the project changed here meanwhile, nothing here is overwritten: the server's work goes on a branch of its own.`}>
+                <Laptop size={14} className="shrink-0" />
+                <span className="flex-1">Bring {away} agent{away === 1 ? '' : 's'} back here</span>
+              </button>
+            ) : target ? (
+              <div className="flex items-center gap-1">
+                <button disabled={busy || !movable} onClick={go(() => onLeave?.(target.id, target.name))} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm bg-accent px-2.5 py-2 text-left text-accent-text hover:bg-accent-hover disabled:opacity-50"
+                  title={`Every Claude agent goes on on ${target.name}, with its work and its conversation: it keeps working with this ${COMPUTER} closed, and your phone follows it. One that is working goes as soon as its turn is over.`}>
+                  <Smartphone size={14} className="shrink-0" />
+                  <span className="flex-1">Switch to your phone</span>
+                  <span className="text-meta opacity-80 tnum">{movable ? `${movable} agent${movable === 1 ? '' : 's'}` : 'No Claude agent'}</span>
+                </button>
+                {ready.length > 1 && (
+                  <select value={target.id} onChange={(e) => { localStorage.setItem(PHONE_SERVER, e.target.value); setPick(e.target.value) }} aria-label="Server your agents go to" title="The server your agents go to"
+                    className="h-[34px] max-w-28 truncate rounded-sm border border-line bg-transparent px-1.5 text-meta text-text-2 outline-none hover:text-text">
+                    {ready.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                )}
+              </div>
+            ) : onSetupPhone && (
+              <button onClick={go(onSetupPhone)} className="flex w-full items-center gap-2.5 rounded-sm border border-line-strong px-2.5 py-2 text-left hover:bg-surface-1" title={`Your agents go on on a server while this ${COMPUTER} is closed, and you follow them from your phone.`}>
+                <Smartphone size={14} className="shrink-0 text-text-3" />
+                <span className="flex-1"><span className="block text-text">Switch to your phone</span><span className="block text-meta text-text-3">{localStorage.getItem(PHONE_MODE) === 'mac' ? `Your agents stay on this ${COMPUTER}: show the QR code` : 'Set it up in a few clicks'}</span></span>
+                <ChevronRight size={13} className="shrink-0 text-text-3" />
+              </button>
+            )}
+            {target && !going && !(away > 0) && ready.length === 1 && <div className="px-2.5 pt-1 text-meta text-text-3">Your agents go to {target.name}</div>}
           </div>
 
           <div className={row}>
@@ -192,7 +237,6 @@ export function WhereAgentsRun({ st, agents, onAddServer, onManage, onSettings }
             </button>
           )}
           {servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={go(() => onManage({ id: x.id, name: x.name }))} />)}
-
           <div className="my-1 h-px bg-line" />
           <button onClick={go(onSettings)} className={`${row} w-full text-left text-text-2 hover:text-text`}>
             <Settings2 size={14} className="shrink-0 text-text-3" />

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Sets up mira-serve on a Linux server, sent and started by Mira (Add a server) over SSH, or by hand :
-#   bash install.sh [archive.tgz]
+#   bash install.sh [archive.tgz] [phone]
+# With "phone" (Mira's Switch to your phone setup), it also installs what the agents moved here need : git, tmux,
+# Claude Code and Tailscale, and asks to sign in to the last two.
 # Installs Node.js if it is missing, unpacks mira-serve in ~/mira-serve, keeps it running as a user service, and says
 # which agents are installed. Safe to run again : it updates in place and keeps the pairing code.
 set -euo pipefail
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 ARCHIVE="${1:-/tmp/mira-serve.tgz}"
+PHONE="${2:-}"
 DIR="$HOME/mira-serve"
 SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null && SUDO="sudo"
 
@@ -66,6 +69,35 @@ else
 fi
 sleep 2
 
+if [ "$PHONE" = phone ]; then
+  say "For your phone: git and tmux"
+  if ! command -v git >/dev/null || ! command -v tmux >/dev/null; then
+    if command -v apt-get >/dev/null; then $SUDO apt-get update -qq && $SUDO apt-get install -y git tmux
+    elif command -v dnf >/dev/null; then $SUDO dnf install -y git tmux; fi
+  fi
+  echo "git and tmux are here."
+
+  say "For your phone: Claude Code"
+  # its installer puts it in ~/.local/bin, which a login shell does not always look in : added for every shell to come
+  # (the agents moved here run in tmux, in such a shell)
+  export PATH="$HOME/.local/bin:$PATH"
+  for f in "$HOME/.profile" "$HOME/.bashrc"; do
+    grep -qs 'mira: claude code' "$f" || printf '\nexport PATH="$HOME/.local/bin:$PATH"  # mira: claude code\n' >> "$f"
+  done
+  if command -v claude >/dev/null 2>&1; then echo "Claude Code is here."
+  else curl -fsSL https://claude.ai/install.sh | bash; fi
+
+  say "For your phone: Tailscale"
+  command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
+  if ! tailscale status >/dev/null 2>&1; then
+    echo "Sign in with the same Tailscale account as your phone: open the link below."
+    $SUDO tailscale up
+  fi
+  # the phone reaches mira-serve by this server's Tailscale name over HTTPS when the tailnet allows it (tailnet.mjs)
+  command -v systemctl >/dev/null && systemctl --user restart mira-serve 2>/dev/null || true
+  echo "Tailscale is on: $(tailscale status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).Self.DNSName.replace(/\.$/,""))}catch{console.log("signed in")}})')"
+fi
+
 say "4/5  Agents"
 for a in claude codex gemini cursor-agent copilot grok agy; do
   if bash -lc "command -v $a" >/dev/null 2>&1; then echo "  ✓ $a"; else echo "  · $a (not installed)"; fi
@@ -73,5 +105,16 @@ done
 command -v tailscale >/dev/null && echo "  ✓ Tailscale" || echo "  · Tailscale (not installed: your phone reaches this server only through Tailscale, which encrypts; install it here and on your phone)"
 
 say "5/5  Pair your phone"
-cd "$DIR" && "$NODE" serve.mjs pair || true
+if [ "$PHONE" = phone ]; then
+  echo "Nothing to scan here: pair your phone with your computer's Mira. When you switch to your phone, it follows your agents to this server by itself."
+else
+  cd "$DIR" && "$NODE" serve.mjs pair || true
+fi
 echo "MIRA-SERVER-READY"
+# set up : said now, so Mira's checklist moves on while Claude Code is signed in to
+[ "$PHONE" = phone ] && touch "$DIR/.ready"
+if [ "$PHONE" = phone ] && ! [ -f "$HOME/.claude/.credentials.json" ]; then
+  say "Last step: sign in to Claude Code"
+  echo "Claude Code opens now: choose a look, then sign in with your Claude account (open the link it shows). Type /exit when it is done."
+  claude || true
+fi

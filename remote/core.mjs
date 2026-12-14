@@ -20,6 +20,8 @@
      icon(path)                     the project's own icon as a data: URL, or '' (optional)
      theme()                        { vars, light } the look chosen in Mira, which the phone takes (optional : else the phone's own)
      usage()                        what the machine, Mira and each terminal use now (usage.mjs) (optional)
+     leave()                        the computer's agents go on on a server, for the phone to follow them (optional)
+     elsewhere()                    [{ name, url, token, away }] the servers its agents went to, which the phone may call (optional)
    Every request carries the pairing token ; without it the server answers nothing but the page itself. */
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
@@ -99,6 +101,26 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
     let url
     try { url = new URL(req.url ?? '/', 'http://x') } catch { res.writeHead(400); res.end(); return }
     const path = url.pathname
+    /* another Mira of the same tailnet (the phone app paired with the computer, following its agents to this server) may
+       call this one : its address is let through, the token is still asked for every call */
+    const origin = req.headers.origin
+    if (typeof origin === 'string' && (/^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.ts\.net(:\d+)?$/.test(origin) || /^http:\/\/100\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d+$/.test(origin))) {
+      res.setHeader('access-control-allow-origin', origin); res.setHeader('vary', 'origin')
+      res.setHeader('access-control-allow-headers', 'authorization, content-type'); res.setHeader('access-control-allow-methods', 'GET, POST')
+      if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return }
+    }
+    /* the app added to a phone's home screen starts at the manifest's start_url, with storage of its own (an iPhone does not
+       share the browser's with it) : asked with the pairing token, the manifest starts it with that token, so it is paired
+       from its first launch. A wrong token gets the plain manifest */
+    if (req.method === 'GET' && path === '/manifest.webmanifest' && url.searchParams.has('t')) {
+      const t = url.searchParams.get('t')
+      try {
+        const m = JSON.parse(readFileSync(resolve(webDir, 'manifest.webmanifest'), 'utf8'))
+        if (ok(t)) m.start_url = `/#t=${encodeURIComponent(t)}`
+        res.writeHead(200, { 'content-type': TYPES['.webmanifest'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+        res.end(JSON.stringify(m)); return
+      } catch { /* no manifest : as any other file */ }
+    }
     // the app itself : public, it holds nothing (the data needs the token)
     if (req.method === 'GET' && !path.startsWith('/api/')) {
       let file
@@ -114,7 +136,9 @@ export function startRemote({ adapter, port = 3788, host = '0.0.0.0', token, web
     }
     if (!ok(tokenOf(req, url))) { json(res, 401, { error: 'Pair this phone again: scan the QR code in Mira' }); return }
     try {
-      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks, working: working(), theme: adapter.theme ? adapter.theme() : null, usage: !!adapter.usage })
+      if (req.method === 'GET' && path === '/api/state') return json(res, 200, { name: adapter.name(), projects: adapter.projects(), sessions: adapter.sessions(), agents: adapter.agents(), tasks: !!adapter.tasks, working: working(), theme: adapter.theme ? adapter.theme() : null, usage: !!adapter.usage, leave: !!adapter.leave, elsewhere: adapter.elsewhere ? adapter.elsewhere() : [] })
+      // the phone asks the computer to switch to it : its agents go on on a server (Mira, handoff.ts)
+      if (req.method === 'POST' && path === '/api/leave' && adapter.leave) return json(res, 200, await adapter.leave())
       if (req.method === 'POST' && path === '/api/sessions') { const b = await readBody(req); return json(res, 200, { id: await adapter.create({ project: String(b.project ?? ''), agent: String(b.agent ?? '') }) }) }
       // an agent's conversation, for the chat view ; v : the version the phone has, answered with same when nothing is new
       if (req.method === 'GET' && path === '/api/chat') {
