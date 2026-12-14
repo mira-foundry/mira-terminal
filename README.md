@@ -8,6 +8,7 @@
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-ededed?style=flat&labelColor=000000" alt="Platforms: macOS, Windows and Linux" />
   <img src="https://img.shields.io/badge/status-early%20preview-f5a524?style=flat&labelColor=000000" alt="Status: early preview" />
   <a href="https://github.com/mira-foundry/mira-terminal/actions/workflows/ci.yml"><img src="https://github.com/mira-foundry/mira-terminal/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://x.com/mira_terminal"><img src="https://img.shields.io/badge/%40mira__terminal-ededed?style=flat&logo=x&logoColor=white&labelColor=000000" alt="Mira Terminal on X" /></a>
 </p>
 
 <h2 align="center">All in view. Your projects, agents and tasks.</h2>
@@ -107,16 +108,30 @@ Several accounts for each agent, each with its usage. Click a meter for the deta
 </tr>
 </table>
 
+### Your agents on your phone
+
+Pair your phone once with a QR code, and follow and answer every agent from it. The phone reaches Mira over Tailscale only, so everything between the two is encrypted, from any network. Add it to the Home Screen and it opens like an app. **Switch to your phone**: one button moves every Claude Code agent to a server, with its work and its conversation. The phone follows them there, and they come back when you open your computer.
+
+### Agents that keep working on a server
+
+Add a virtual machine you rent, a VPS or a GPU machine, by the SSH command your provider gives you. Agents run there in tmux and keep going while your computer is closed, and you follow and answer them from your phone like the ones on your computer. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
+
+### Your files next to your agents
+
+The Files panel shows the project's tree, and a file opens in a tab with the VS Code editor. Markdown notes too.
+
+### Pull requests to review
+
+The Reviews page lists the pull requests open on GitHub, project by project, read with your own `gh`. One click opens an agent in the project to read and test one with you.
+
+### Everything your agents can use
+
+The Customize page shows the plugins, MCP servers, skills, subagents, rules, commands and hooks of Claude Code and Codex, read from their own settings, and which servers still wait for a sign-in.
+
 ### And also
 
-- **Your agents on your phone.** Pair your phone once with a QR code, and follow and answer every agent from it. The phone reaches Mira over Tailscale only, so everything between the two is encrypted, from any network. Add it to the Home Screen and it opens like an app.
-- **Switch to your phone.** One button moves every Claude Code agent to a server, with its work and its conversation. The phone follows them there, and they come back when you open your computer.
-- **Agents that keep working on a server.** Add a virtual machine you rent, a VPS or a GPU machine, by the SSH command your provider gives you. Agents run there in tmux and keep going while your computer is closed, and you follow and answer them from your phone like the ones on your computer. A RunPod pod is added by its relay command, stopped from Mira so it is no longer billed, and started again. Chat with the local models Ollama runs there, images included.
 - **Several agents in one project.** When an agent already works in a project, the next one gets its own copy of it, and its work comes back to the main branch when it is done.
 - **Tabs that come back.** Reopen Mira and every agent tab is back, each Claude Code tab in its own conversation, with your last exchanges on top.
-- **Everything your agents can use, in one list.** The Customize page shows the plugins, MCP servers, skills, subagents, rules, commands and hooks of Claude Code and Codex, read from their own settings, and which servers still wait for a sign-in.
-- **Your files next to your agents.** The Files panel shows the project's tree, and a file opens in a tab with the VS Code editor. Markdown notes too.
-- **Pull requests to review.** The Reviews page lists the pull requests open on GitHub, project by project, read with your own `gh`. One click opens an agent in the project to read and test one with you.
 - **One search for everything.** ⌘K finds actions, open tabs, projects, blocks of the diagram and agents.
 - **The ports open on your computer.** The status bar lists the programs that listen on a port, to open, copy or stop each one.
 - **Your colours.** Light, dark and high contrast themes, a tint of your choice, and the terminal palettes you know.
@@ -195,7 +210,7 @@ The full documentation is at [mira-terminal.com/docs](https://www.mira-terminal.
 
 ## Trusted projects
 
-A repository can ship its own diagram, and a diagram can hold checks: shell commands and network calls. Mira never runs them, and never starts an agent on a project by itself, until you choose **Trust project**. Without trust you still get the diagram, the terminals and your agents.
+A repository can ship its own diagram, and a diagram can hold checks: shell commands and network calls. Mira never runs them, and never starts an agent on a project by itself, until you choose **Trust project**. Without trust you still get the diagram, the terminals and your agents. A git repository you started on your computer, or a project created in Mira, starts trusted. A cloned repository, a folder with no repository and a downloaded folder do not.
 
 Trust belongs to a folder and stays after a `git pull`. Turn it off in **Settings › Privacy and security** before pulling code you have not read. The skill follows the same rule: the diagram server runs checks only when started with `--trust`.
 
