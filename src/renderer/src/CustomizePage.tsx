@@ -1,6 +1,6 @@
 /* Customize : everything your agents can use, read from their own config, in one place (like Cursor's Customize) */
 import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Bot, Command, FileText, Plug, Puzzle, Search, Server, Webhook, RefreshCw } from 'lucide-react'
+import { BookOpen, Bot, ChevronRight, Command, FileText, Plug, Puzzle, Search, Server, Webhook, RefreshCw } from 'lucide-react'
 import { AgentIcon } from './agents'
 import { SecondaryButton } from './ui'
 import type { CustomItem, ProjectInfo } from '../../preload'
@@ -16,12 +16,15 @@ const KINDS: { id: CustomItem['kind'] | 'all'; label: string; icon: React.ReactN
   { id: 'hook', label: 'Hooks', icon: <Webhook size={14} /> }
 ]
 const iconOf = (k: CustomItem['kind']) => KINDS.find((x) => x.id === k)?.icon ?? <Plug size={14} />
+// what a plugin brings (its skills, subagents, commands, connectors) carries the scope "plugin <name>"
+const pluginOf = (x: CustomItem) => (x.scope.startsWith('plugin ') ? x.scope.slice(7) : null)
 
 export function CustomizePage({ project, embedded = false }: { project: ProjectInfo | null; embedded?: boolean }) {
   const [items, setItems] = useState<CustomItem[]>([])
   const [kind, setKind] = useState<CustomItem['kind'] | 'all'>('all')
   const [agent, setAgent] = useState<'all' | 'claude' | 'codex'>('all')
   const [q, setQ] = useState('')
+  const [open, setOpen] = useState<Set<string>>(new Set())   // the plugins unfolded
   const load = () => void window.mira.customize.list(project?.path).then(setItems)
   useEffect(load, [project?.path])
 
@@ -31,10 +34,35 @@ export function CustomizePage({ project, embedded = false }: { project: ProjectI
   }, [items, kind, agent, q])
   const attention = shown.filter((x) => x.status === 'auth')
   const rest = shown.filter((x) => x.status !== 'auth')
+  // with All or Plugins : one line per plugin, what it brings folded under it ; a search unfolds the plugins it finds something in.
+  // What needs attention stays on its own line at the top
+  const w = q.trim().toLowerCase()
+  const grouped = kind === 'all' || kind === 'plugin'
+  const fits = (x: CustomItem) => (agent === 'all' || x.agent === agent) && (!w || `${x.name} ${x.detail} ${x.scope}`.toLowerCase().includes(w))
+  const plugins = items.filter((x) => x.kind === 'plugin' && x.status !== 'auth' && (agent === 'all' || x.agent === agent))
+  const under = (p: CustomItem) => items.filter((x) => pluginOf(x) === p.name && x.agent === p.agent && x.status !== 'auth' && fits(x))
+  const folded = (x: CustomItem) => grouped && plugins.some((p) => p.name === pluginOf(x) && p.agent === x.agent)
+  const top = grouped ? items.filter((x) => x.status !== 'auth' && !folded(x) && (rest.includes(x) || (x.kind === 'plugin' && plugins.includes(x) && !!w && under(x).length > 0))) : rest
   const count = (k: string) => items.filter((x) => (k === 'all' || x.kind === k) && (agent === 'all' || x.agent === agent)).length
 
-  const row = (x: CustomItem, i: number) => (
-    <div key={`${x.kind}${x.name}${x.scope}${i}`} className="group flex min-h-14 items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
+  const row = (x: CustomItem, i: number, inside = false) => {
+    const kids = grouped && x.kind === 'plugin' && !inside ? under(x) : []
+    const unfolded = kids.length > 0 && (open.has(x.name) || !!w)
+    return (
+      <div key={`${x.kind}${x.name}${x.scope}${i}`} className="border-b border-line last:border-b-0">
+        <div className={`group flex min-h-14 items-center gap-3 py-2.5 pr-4 ${inside ? 'pl-14' : 'pl-4'}`}>
+          {!inside && (kids.length
+            ? <button onClick={() => setOpen((o) => { const n = new Set(o); if (n.has(x.name)) n.delete(x.name); else n.add(x.name); return n })} title={unfolded ? 'Fold' : 'Show what it brings'}
+                className="-ml-1 grid h-6 w-6 shrink-0 place-items-center rounded-xs text-text-3 hover:bg-surface-2 hover:text-text"><ChevronRight size={14} className={`transition-transform ${unfolded ? 'rotate-90' : ''}`} /></button>
+            : grouped && <span className="-ml-1 w-6 shrink-0" />)}
+          {rowBody(x, kids.length)}
+        </div>
+        {unfolded && <div className="border-t border-line">{kids.map((k, j) => row(k, j, true))}</div>}
+      </div>
+    )
+  }
+  const rowBody = (x: CustomItem, inside: number) => (
+    <>
       <span className="relative grid h-8 w-8 shrink-0 place-items-center rounded-sm border border-line text-text-2">
         {iconOf(x.kind)}
         <i className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full border border-bg ${x.status === 'auth' ? 'bg-warn' : x.status === 'off' ? 'bg-text-3' : 'bg-ok'}`} />
@@ -45,11 +73,11 @@ export function CustomizePage({ project, embedded = false }: { project: ProjectI
           <span className="shrink-0 rounded-xs border border-line px-1.5 text-meta text-text-3">{x.scope}</span>
           <span className="shrink-0 opacity-70"><AgentIcon id={x.agent} size={12} /></span>
         </div>
-        {x.detail && <div className="truncate text-meta text-text-3">{x.status === 'off' ? 'Turned off' : x.detail}</div>}
+        {(x.detail || inside > 0) && <div className="truncate text-meta text-text-3">{[x.status === 'off' ? 'Turned off' : x.detail, inside > 0 && `${inside} inside`].filter(Boolean).join(' · ')}</div>}
       </div>
       {x.status === 'auth' && <span className="shrink-0 text-meta text-warn">Sign in from {x.agent === 'claude' ? 'Claude Code with /mcp' : 'Codex'}</span>}
       {x.path && <SecondaryButton size="sm" className="shrink-0 opacity-0 group-hover:opacity-100" onClick={() => void window.mira.customize.open(x.path!)}>Open</SecondaryButton>}
-    </div>
+    </>
   )
 
   return (
@@ -84,12 +112,12 @@ export function CustomizePage({ project, embedded = false }: { project: ProjectI
         {attention.length > 0 && (
           <>
             <div className="mt-6 mb-2 text-body text-text">Needs attention <span className="text-text-3 tnum">{attention.length}</span></div>
-            <div className="rounded-md border border-line">{attention.map(row)}</div>
+            <div className="rounded-md border border-line">{attention.map((x, i) => row(x, i))}</div>
           </>
         )}
         <div className="mt-6 mb-2 text-body text-text">Ready <span className="text-text-3 tnum">{rest.length}</span></div>
         <div className="rounded-md border border-line">
-          {rest.length ? rest.map(row) : <div className="px-4 py-8 text-center text-body text-text-3">Nothing here yet</div>}
+          {top.length ? top.map((x, i) => row(x, i)) : <div className="px-4 py-8 text-center text-body text-text-3">Nothing here yet</div>}
         </div>
       </div>
     </div>
