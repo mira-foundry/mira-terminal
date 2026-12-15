@@ -354,6 +354,16 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
             first = r; last = k - 1; end = Math.min(k, rows - 1)
           }
         }
+        /* a long message typed at once (a paste, a dictation) : the agent's box is taller than the screen and its top has
+           scrolled off. Found from its closing rule, going up into what scrolled away : the first rule met is its top one,
+           the mark right under it. The terminal then grows under Mira's box by that height, and the box fits again */
+        if (start < 0 && c.agent !== 'codex') {
+          let k = rows - 1; while (k >= 1 && !rule(k)) k--
+          const lim = -Math.min(b.viewportY, 400)
+          const ruleAt = (r: number) => /^\s*[─━]{8,}(?:\s\S.{0,78}\s[─━]+)?\s*$/.test(line(r))
+          let u = k - 1; while (k >= 1 && u >= lim && !ruleAt(u)) u--
+          if (k >= 1 && u < 0 && u >= lim && (grey ? line(u + 1).startsWith('>') : line(u + 1).trimStart().startsWith('❯'))) { start = u; first = u + 1; last = k - 1; end = k }
+        }
         // the agent's turn on screen : Claude and Codex show "esc to interrupt" while they work
         if (b.viewportY === b.baseY) {
           let working = false
@@ -436,7 +446,7 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         for (let r = end + 1; r < rows; r++) { const t = line(r).trim(); if (t && !FOOT.test(t) && !rule(r)) onlyFoot = false }
         const core = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { height?: number } } } } } })._core
         const h = core?._renderService?.dimensions?.css?.cell?.height || (host.current ? host.current.clientHeight / rows : 0)
-        const n = h ? { top: Math.round(start * h), height: onlyFoot ? null : Math.round((end - start + 1) * h) } : null
+        const n = h ? { top: Math.round(Math.max(0, start) * h), height: onlyFoot ? null : Math.round((end - start + 1) * h) } : null
         setCover((o) => (o?.top === n?.top && o?.height === n?.height ? o : n))
         // only a box with nothing but its footer below runs on under Mira's ; a menu or suggestions under it stay in sight.
         // Its own rows only (the rule, the input, the footer), never the empty rows of a screen not yet full : the same count whatever the height
@@ -449,7 +459,8 @@ export function TerminalView({ composer, onPty, cwd, run, once, remote, chat, ag
         for (let i = Math.max(12, b.length - 80); i < b.length; i++) all.push(b.getLine(i)?.translateToString(true) ?? '')
         const tail = Array.from({ length: rows - end }, (_, i) => line(end + i)).join('\n')
         const ns = statusOf(c.agent, all.join('\n'), tail)
-        setStatus((o) => (o.model === ns.model && o.effort === ns.effort && o.mode === ns.mode ? o : ns))
+        // the model and its effort stay as last read : the banner that names them scrolls away in a long conversation
+        setStatus((o) => { const m = ns.model ?? o.model, e = ns.effort ?? o.effort; return o.model === m && o.effort === e && o.mode === ns.mode ? o : { model: m, effort: e, mode: ns.mode } })
         // the permission mode the agent is in (changed with Shift+Tab) : kept with the tab, so it comes back in it
         const mode = ns.mode && MODE_KEY[ns.mode]
         if (mode && mode !== lastMode && !flaggedRef.current) { lastMode = mode; onModeRef.current?.(mode) }

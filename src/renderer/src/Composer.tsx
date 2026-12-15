@@ -119,10 +119,28 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
   const real = !!view?.lines.some((l) => l.some((s) => !s.dim && s.text))
   const offsetOf = (row: number, col: number) => (view ? view.lines.slice(0, row).reduce((a, l) => a + l.reduce((b, s) => b + [...s.text].length, 0), 0) + col : 0)
   // keys sent in small bursts : an agent reading a long burst of arrows or deletions at once drops some of them
-  const sendKeys = (seqs: string[]) => {
+  const sendKeys = (seqs: string[], done?: () => void) => {
     let i = 0
-    const burst = () => { const part = seqs.slice(i, i + 6); i += part.length; if (part.length) keys(part.join('')); if (i < seqs.length) setTimeout(burst, 14) }
+    const burst = () => { const part = seqs.slice(i, i + 6); i += part.length; if (part.length) keys(part.join('')); if (i < seqs.length) setTimeout(burst, 14); else done?.() }
     burst()
+  }
+  const viewRef = useRef(view); viewRef.current = view
+  const hasText = (v: InputView | null) => !!v?.lines.some((l) => l.some((s) => !s.dim && s.text))
+  /* the whole text taken out at once : the cursor to its end (down to the last row, then the end of the line), then each line
+     killed up to its start (Ctrl+U) and joined to the one above (a deletion). A few keys per row instead of one per character.
+     An agent that kept some text (it shows only a part of a very long message, or does not read Ctrl+U) : once more, then
+     one deletion per character as before */
+  const clearAll = (then: string[]) => {
+    const kill = (rows: number) => Array.from({ length: (rows + 2) * 2 }, (_, k) => (k % 2 ? '\x7f' : '\x15'))
+    const v = view!, rows = v.lines.length, at = v.caret?.line ?? rows - 1
+    const check = (tries: number) => setTimeout(() => {
+      const now = viewRef.current
+      if (!hasText(now)) { if (then.length) keys(then.join('')); return }
+      if (tries) { sendKeys(kill(now!.lines.length), () => check(tries - 1)); return }
+      const left = now!.lines.reduce((a, l) => a + l.reduce((b, s) => b + [...s.text].length, 0) + 1, 0)
+      sendKeys([...Array(Math.min(4000, left)).fill('\x7f'), ...then])
+    }, 260)
+    sendKeys([...Array(Math.max(0, rows - 1 - at)).fill('\x1b[B'), '\x05', ...kill(rows)], () => check(3))
   }
   /* the part of the agent's input selected in the box, as offsets in it ([from, to)), or null */
   const selected = (): [number, number] | null => {
@@ -141,6 +159,7 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
   }
   /* the selection taken out of the agent's input : its cursor to the end of it, then as many deletions as it has characters */
   const cut = (range: [number, number], then: string[] = []) => {
+    if (view && range[0] === 0 && range[1] >= offsetOf(view.lines.length, 0)) { clearAll(then); return }
     const at = view?.caret ? offsetOf(view.caret.line, view.caret.col) : range[1]
     const move = range[1] - at
     sendKeys([...Array(Math.min(2000, Math.abs(move))).fill(move > 0 ? '\x1b[C' : '\x1b[D'), ...Array(range[1] - range[0]).fill('\x7f'), ...then])
@@ -235,8 +254,15 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
     return () => clearTimeout(t)
   }, [ghost, agentAt])
   const caretAt = ghost ?? view?.caret ?? null
+  // a long message scrolls inside the box, which keeps its height : the caret is kept in sight as it moves
+  useLayoutEffect(() => {
+    const box = boxRef.current, c = box?.querySelector<HTMLElement>('.mira-caret')
+    if (!box || !c) return
+    const b = box.getBoundingClientRect(), r = c.getBoundingClientRect()
+    if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom; else if (r.top < b.top) box.scrollTop -= b.top - r.top
+  }, [caretAt?.line, caretAt?.col, lines.length])
   const text = (
-    <div ref={boxRef} tabIndex={-1} onMouseDown={(e) => { down.current = { x: e.clientX, y: e.clientY } }} onMouseUp={up} onKeyDown={onKey} className="min-w-0 flex-1 cursor-text py-[3px] text-body whitespace-pre-wrap break-words text-text outline-none select-text">
+    <div ref={boxRef} tabIndex={-1} onMouseDown={(e) => { down.current = { x: e.clientX, y: e.clientY } }} onMouseUp={up} onKeyDown={onKey} className="max-h-64 min-w-0 flex-1 cursor-text overflow-y-auto py-[3px] text-body whitespace-pre-wrap break-words text-text outline-none select-text">
       {lines.map((l, i) => <Line key={i} row={i} spans={l} caret={focused && caretAt?.line === i ? caretAt.col : undefined} />)}
       {heard && voice !== 'off' && <div className="min-h-5 text-text-3">{heard}</div>}
     </div>
@@ -267,11 +293,12 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
     <button onClick={() => { keys('\r'); focusTerm() }} disabled={!ready} title="Send (↵)"
       className={`grid shrink-0 place-items-center disabled:bg-surface-3 disabled:text-text-3 ${agent === 'claude' ? 'bg-[var(--mira-agent-claude)] text-white hover:brightness-110' : 'bg-accent text-accent-text hover:bg-accent-hover'} ${pill ? 'h-8 w-8 rounded-full' : 'h-7 w-7 rounded-md'}`}><ArrowUp size={16} strokeWidth={2} /></button>
   )
-  const model = status.model && (
+  // always there, for every agent : named "Model" until the agent's screen has said which one it runs
+  const model = (
     <button onClick={() => { onPickModel?.(); paste('/model'); keys('\r'); focusTerm() }} title={onPickModel ? 'Change the model, for this conversation only' : 'Change the model'}
       className={`flex shrink-0 items-center gap-1 text-body hover:text-text ${pill ? 'h-8 rounded-full pr-2 pl-3 text-text-2 hover:bg-surface-3' : 'h-7 rounded-md px-2 text-text hover:bg-surface-3'}`}>
       {/* the model's name only : its effort is in the agent's own /model menu */}
-      {status.model}<ChevronDown size={13} className="text-text-3" />
+      {status.model ?? 'Model'}<ChevronDown size={13} className="text-text-3" />
     </button>
   )
   // the permissions, picked here instead of typed as a command or cycled with Shift+Tab
@@ -315,7 +342,7 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
     </div>
   )
   // Antigravity ends its footer with its mode, model and effort ("auto · Gemini 4 Neon · high") : the buttons say it already
-  const said = agent === 'antigravity' && (perms || model) ? /^(?:(?:auto|plan|accept-edits)\s+·\s+)?\S.*\s+·\s+(?:none|low|medium|high|xhigh|max)$/ : undefined
+  const said = agent === 'antigravity' ? /^(?:(?:auto|plan|accept-edits)\s+·\s+)?\S.*\s+·\s+(?:none|low|medium|high|xhigh|max)$/ : undefined
   const drop = {
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } },
     onDragLeave: () => setOver(false),
