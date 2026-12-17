@@ -94,6 +94,7 @@ const mira = {
     phoneCheck: (id: string) => ipcRenderer.invoke('servers:phoneCheck', id) as Promise<{ reach: boolean; serve: boolean; claude: boolean; signedIn: boolean; tools: boolean; tailscale: boolean } | null>,
     connect: (id: string) => ipcRenderer.invoke('servers:connect', id) as Promise<{ server?: { id: string; name: string; ssh: string; sshPort?: number; port: number; urls: { kind: string; name: string; url: string }[]; agents: Record<string, boolean>; models?: string[]; commands?: { name: string; run: string }[]; pod?: { id: string; relay?: string }; ollama?: 'missing' | 'stopped'; addedAt: number; plain?: boolean; remote?: boolean }; error?: string }>,
     status: (id: string) => ipcRenderer.invoke('servers:status', id) as Promise<'running' | 'stopped' | 'unreachable' | 'unknown'>,
+    tailscale: (id: string) => ipcRenderer.invoke('servers:tailscale', id) as Promise<{ state: 'missing' | 'off' | 'login' | 'on' | 'unknown'; url?: string }>,
     qr: (id: string) => ipcRenderer.invoke('servers:qr', id) as Promise<{ kind: string; name: string; url: string; qr: string; link: string; secure?: boolean }[]>,
     remove: (id: string) => ipcRenderer.invoke('servers:remove', id) as Promise<boolean>,
     // a pod rented by the hour, stopped from the inside so it is no longer billed (what is outside /workspace is lost)

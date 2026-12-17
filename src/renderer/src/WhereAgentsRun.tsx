@@ -69,15 +69,15 @@ export function useServers(fast: boolean) {
 export const stateLabel = (v?: string) => (v === 'running' ? 'Running' : v === 'stopped' ? 'Stopped' : v === 'unreachable' ? 'Out of reach' : 'Checking…')
 // one line of the panel, like the other status bar panels
 const row = 'flex h-9 items-center gap-2.5 rounded-sm px-2.5 hover:bg-surface-1'
-const dot = (v?: string) => (v === 'running' ? 'bg-ok' : v === 'stopped' ? 'bg-warn' : v === 'unreachable' ? 'bg-bad' : 'bg-off')
 
 /* one server : its state, how full it is, and a click to manage it */
 export function ServerRow({ s, state, usage, onManage }: { s: Srv; state?: string; usage?: Usage; onManage: () => void }) {
   return (
     <button onClick={onManage} className="flex h-9 w-full items-center gap-2.5 rounded-sm px-2.5 text-left hover:bg-surface-1" title={s.ssh}>
-      <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot(state)}`} />
       <span className="min-w-0 flex-1 truncate text-text-2">{s.name}</span>
-      {state === 'running' && usage ? <span className="text-meta text-text-3"><Gauge u={usage} wide /></span> : <span className="text-meta text-text-3">{stateLabel(state)}</span>}
+      {/* the state in words, in its colour : no dot before the name, which would push the name off the edge the rest lines up on */}
+      <span className={`text-meta ${state === 'running' ? 'text-ok' : state === 'stopped' ? 'text-warn' : state === 'unreachable' ? 'text-bad' : 'text-text-3'}`}>{state === 'running' ? 'Connected' : stateLabel(state)}</span>
+      {state === 'running' && usage && <span className="text-meta text-text-3"><Gauge u={usage} wide /></span>}
       <ChevronRight size={13} className="shrink-0 text-text-3" />
     </button>
   )
@@ -103,6 +103,21 @@ function PairLink({ u, big, server }: { u: { kind: string; url: string; qr: stri
         </div>
         {server && <button onClick={() => setCode((c) => !c)} className="mt-1.5 flex items-center gap-1.5 text-meta text-text-2 hover:text-text"><QrCode size={12} />{code ? 'Hide the QR code' : 'Show the QR code'}</button>}
       </div>
+    </div>
+  )
+}
+/* no Tailscale on this computer yet : what to install, with the pages that do it (opened in the browser) */
+export function TailscaleSteps() {
+  const link = 'text-text underline decoration-line-strong underline-offset-2 hover:decoration-text'
+  return (
+    <div className="text-body text-text-2">
+      <p>Your phone reaches this {COMPUTER} through Tailscale, which encrypts everything, from any network.</p>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+        <li>Install Tailscale on this {COMPUTER} and sign in. <a href="https://tailscale.com/download" target="_blank" rel="noreferrer" className={link}>Get Tailscale</a></li>
+        <li>Install the Tailscale app on your phone and sign in to the same account.</li>
+        <li>For an https:// address, turn on <b className="font-medium text-text">HTTPS Certificates</b> in Tailscale&#39;s DNS settings (optional). <a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer" className={link}>Open them</a></li>
+      </ol>
+      <p className="mt-2 text-meta text-text-3">The link and the QR code show here once Tailscale is on.</p>
     </div>
   )
 }

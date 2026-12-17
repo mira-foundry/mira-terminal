@@ -2,10 +2,10 @@
    code, this computer's terminals kept awake, a server for when it is closed) ; on the right, the phone app itself, live, in a
    phone. The same settings are in Settings › Phone & servers. */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Cloud, Coffee, Smartphone } from 'lucide-react'
-import { SecondaryButton } from './ui'
+import { Check, Cloud, Coffee, Link, QrCode, Smartphone, TriangleAlert } from 'lucide-react'
+import { PrimaryButton, SecondaryButton } from './ui'
 import { useSettings } from './settings'
-import { COMPUTER, QrCodes, ServerRow, Switch, useServers } from './WhereAgentsRun'
+import { COMPUTER, QrCodes, ServerRow, TailscaleSteps, Switch, useServers } from './WhereAgentsRun'
 
 type Info = Awaited<ReturnType<typeof window.mira.remote.info>>
 
@@ -63,7 +63,54 @@ function PhoneFrame({ src, onTurnOn }: { src: string; onTurnOn: () => void }) {
   )
 }
 
-export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; onAddServer: () => void; onManage: (s: { id: string; name: string }) => void; onSettings?: () => void }) {
+/* under a server's row : the link that opens its agents on a phone, to copy, with its QR code on demand. Read once the
+   server answers ; a server without Tailscale says so, with the way to its page, where it is set up */
+function ServerLink({ id, onManage }: { id: string; onManage: () => void }) {
+  const [qr, setQr] = useState<Parameters<typeof QrCodes>[0]['urls'] | null>(null)
+  /* asked from the server itself (its addresses change the day Tailscale is set up on it), when the page opens, when the
+     server's window closes, and now and then while the link is still missing */
+  useEffect(() => {
+    let on = true, has = false
+    const read = () => void window.mira.servers.connect(id).then(() => window.mira.servers.qr(id)).then((r) => { if (on) { has = r.length > 0; setQr(r) } }).catch(() => { if (on) setQr((o) => o ?? []) })
+    read()
+    const t = setInterval(() => { if (!has) read() }, 10000)
+    window.addEventListener('mira-servers-changed', read)
+    return () => { on = false; clearInterval(t); window.removeEventListener('mira-servers-changed', read) }
+  }, [id])
+  if (!qr) return null
+  // no Tailscale on the server : the phone cannot reach it at all. Said as the step that is left, not as a detail
+  if (!qr.length) return (
+    <div className="mx-2.5 mb-2 flex items-center gap-3 rounded-sm border border-warn/50 bg-warn/10 px-3 py-2.5">
+      <TriangleAlert size={15} className="shrink-0 text-warn" />
+      <div className="min-w-0 flex-1">
+        <div className="text-body text-text">Your phone cannot reach this server yet</div>
+        <div className="text-meta text-text-2">Tailscale is required: it is the only way in.</div>
+      </div>
+      <PrimaryButton size="sm" onClick={onManage}>Set up Tailscale</PrimaryButton>
+    </div>
+  )
+  return <div className="flex flex-col gap-1.5 px-2.5 pb-2">{qr.map((u) => <PhoneLink key={u.url} u={u} />)}</div>
+}
+/* a server's link for a phone, on one line under its row : the address, the button that copies it (with the pairing code
+   in it) and the one that shows its QR code, which opens under the line */
+function PhoneLink({ u }: { u: { url: string; link: string; qr: string } }) {
+  const [copied, setCopied] = useState(false)
+  const [code, setCode] = useState(false)
+  const copy = () => { void navigator.clipboard.writeText(u.link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }) }
+  return (
+    <div>
+      <div className="flex h-8 items-center gap-2 rounded-sm border border-line bg-surface-1 pr-1 pl-2.5">
+        <Smartphone size={13} className="shrink-0 text-text-3" />
+        <code className="min-w-0 flex-1 truncate font-mono text-meta text-text-2 select-text" title="Open this link on your phone">{u.url.replace(/^https?:\/\//, '')}</code>
+        <button onClick={() => setCode((c) => !c)} title={code ? 'Hide the QR code' : 'Show the QR code'} aria-label="QR code" aria-pressed={code} className={`grid h-6 w-6 shrink-0 place-items-center rounded-xs hover:bg-surface-3 hover:text-text ${code ? 'bg-surface-3 text-text' : 'text-text-2'}`}><QrCode size={13} /></button>
+        <button onClick={copy} className={`flex h-6 shrink-0 items-center gap-1.5 rounded-xs px-2 text-meta hover:bg-surface-3 ${copied ? 'text-ok' : 'text-text hover:text-text'}`}>{copied ? <Check size={12} /> : <Link size={12} />}{copied ? 'Copied' : 'Copy link'}</button>
+      </div>
+      {code && <img src={u.qr} alt={`QR code for ${u.url}`} className="mt-2 h-32 w-32 rounded-sm bg-white p-1.5" />}
+    </div>
+  )
+}
+
+export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; onAddServer: () => void; onManage: (s: { id: string; name: string; phone?: boolean }) => void; onSettings?: () => void }) {
   const st = useSettings()
   const [info, setInfo] = useState<Info | null>(null)
   // read again often : a phone that connects shows at once
@@ -95,7 +142,7 @@ export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; o
               {on && (
                 <div className="border-t border-line py-4">
                   {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
-                  {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">Tailscale is not running on this computer. Mira talks to your phone over Tailscale only, which encrypts everything: install it here and on your phone (free), sign in to the same account on both, then come back.</div>}
+                  {info && !info.error && !info.urls.length && <div className="pb-3"><TailscaleSteps /></div>}
                   <QrCodes urls={info?.urls ?? []} />
                 </div>
               )}
@@ -128,7 +175,12 @@ export function PhonePage({ lead, onAddServer, onManage }: { lead?: ReactNode; o
                 <div className="min-w-0 flex-1 text-body text-text">{servers.length ? `${servers.length} server${servers.length === 1 ? '' : 's'}` : 'Day and night, on a server you rent'}</div>
                 <SecondaryButton onClick={onAddServer}>Add a server</SecondaryButton>
               </div>
-              {servers.length > 0 && <div className="-mx-2 border-t border-line py-2">{servers.map((x) => <ServerRow key={x.id} s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => onManage({ id: x.id, name: x.name })} />)}</div>}
+              {servers.length > 0 && <div className="-mx-2 border-t border-line py-2">{servers.map((x) => (
+                <div key={x.id}>
+                  <ServerRow s={x} state={state[x.id]} usage={usage[x.id]} onManage={() => onManage({ id: x.id, name: x.name })} />
+                  {state[x.id] === 'running' && <ServerLink id={x.id} onManage={() => onManage({ id: x.id, name: x.name, phone: true })} />}
+                </div>
+              ))}</div>}
             </Part>
           </div>
           {/* the phone, centred across and down beside the parts ; how many phones are connected, under it on the left */}

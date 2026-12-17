@@ -377,6 +377,19 @@ export function registerServers(): void {
     const r = await sshRun(of(s), "systemctl --user is-active mira-serve 2>/dev/null || (pgrep -f mira-serve/serve.mjs >/dev/null && echo active)", 12000)
     return !r.ok && !/active|inactive|failed/.test(r.out) ? 'unreachable' : /^active/m.test(r.out) ? 'running' : 'stopped'
   })
+  /* Where Tailscale stands on this server, read over SSH while it is being set up : not installed, installed but not
+     signed in (with the link its sign-in waits on, once it has one), or on. The link is only ever Tailscale's own */
+  ipcMain.handle('servers:tailscale', async (_e, id: string) => {
+    const s = load().find((x) => x.id === id)
+    if (!s) return { state: 'unknown' as const }
+    const r = await sshRun(of(s), "command -v tailscale >/dev/null || { echo MIRA-NO-TAILSCALE; exit 0; }; tailscale status --json 2>/dev/null || sudo -n tailscale status --json 2>/dev/null || echo '{}'", 12000)
+    if (/MIRA-NO-TAILSCALE/.test(r.out)) return { state: 'missing' as const }
+    let j: { BackendState?: unknown; AuthURL?: unknown } = {}
+    try { j = JSON.parse(r.out.slice(r.out.indexOf('{'))) as typeof j } catch { return { state: r.ok ? 'off' as const : 'unknown' as const } }
+    if (j.BackendState === 'Running') return { state: 'on' as const }
+    const url = typeof j.AuthURL === 'string' && /^https:\/\/login\.tailscale\.com\/[\w/-]+$/.test(j.AuthURL) ? j.AuthURL : undefined
+    return url ? { state: 'login' as const, url } : { state: 'off' as const }
+  })
   // the QR codes a phone scans to drive this server
   ipcMain.handle('servers:qr', async (_e, id: string) => {
     const s = load().find((x) => x.id === id)

@@ -66,7 +66,7 @@ export function editKey(e: KeyboardEvent, optionAsMeta: boolean): string | null 
 
 const toneCls = (s: Span) => (s.tone === 'warn' ? 'text-warn' : s.tone === 'bad' ? 'text-bad' : s.tone === 'ok' ? 'text-ok' : s.tone === 'accent' ? 'text-text' : s.dim ? 'text-text-3' : 'text-text-2')
 /* the agent's footer, word for word (mode, warnings, context left, hints…), its left and right parts kept apart */
-function Footer({ lines, hide }: { lines: Span[][]; /* a part Mira's own buttons already show */ hide?: RegExp }) {
+function Footer({ lines, hide }: { lines: Span[][]; /* a part Mira's own buttons already show */ hide?: (text: string) => boolean }) {
   return (
     <div className="flex flex-col gap-0.5 px-3 pt-1 pb-0.5 text-meta">
       {lines.map((l, i) => {
@@ -76,7 +76,7 @@ function Footer({ lines, hide }: { lines: Span[][]; /* a part Mira's own buttons
           const bits = sp.text.split(/(\s{3,})/)
           bits.forEach((b, k) => { if (k % 2) parts.push([]); else if (b) parts[parts.length - 1].push({ ...sp, text: b }) })
         }
-        const kept = parts.filter((p) => p.length && !hide?.test(p.map((sp) => sp.text).join('').trim()))
+        const kept = parts.filter((p) => p.length && !hide?.(p.map((sp) => sp.text).join('').trim()))
         if (!kept.length) return null
         return (
           <div key={i} className="flex min-h-4 items-center justify-between gap-4 whitespace-pre">
@@ -342,7 +342,14 @@ export function Composer({ agent, view, status, mode, modes, onMode, onTrust, on
     </div>
   )
   // Antigravity ends its footer with its mode, model and effort ("auto · Gemini 4 Neon · high") : the buttons say it already
-  const said = agent === 'antigravity' ? /^(?:(?:auto|plan|accept-edits)\s+·\s+)?\S.*\s+·\s+(?:none|low|medium|high|xhigh|max)$/ : undefined
+  /* the parts of the agent's footer that Mira's own buttons already show, left out under the box :
+     the mode line (Claude Code's "⏵⏵ auto mode on (shift+tab to cycle)", Gemini's "YOLO mode" or "accepting edits")
+     once the permission button is there, and Antigravity's "auto · Gemini 4 Neon · high" */
+  const MODE_LINE = /^\W{0,4}(?:auto mode|accept edits|plan mode|bypass permissions|yolo mode|accepting edits)\b(?:\s+on)?\b/i
+  const ANTIGRAVITY = /^(?:(?:auto|plan|accept-edits)\s+·\s+)?\S.*\s+·\s+(?:none|low|medium|high|xhigh|max)$/
+  const said = perms || (agent === 'antigravity' && status.model)
+    ? (t: string) => (!!perms && MODE_LINE.test(t)) || (agent === 'antigravity' && ANTIGRAVITY.test(t))
+    : undefined
   const drop = {
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } },
     onDragLeave: () => setOver(false),

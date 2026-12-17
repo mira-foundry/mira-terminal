@@ -10,7 +10,7 @@ import { SecondaryButton } from './ui'
 import { SideProjects, stClass, projectState, type SideTab } from './SideProjects'
 import type { Account, AgentInfo, ProjectInfo, Settings } from '../../preload'
 import { isMac, kbd } from './platform'
-import { COMPUTER, QrCodes, ServerRow, useServers } from './WhereAgentsRun'
+import { COMPUTER, QrCodes, ServerRow, TailscaleSteps, useServers } from './WhereAgentsRun'
 import { DEFAULT_VOICE_KEY, keyLabel, keyOf } from './voicekey'
 
 type Section = { id: string; label: string; icon: ReactNode }
@@ -882,7 +882,7 @@ function PhoneSection({ s, set, flash, L }: { s: Settings; set: (p: Parameters<t
         {s.phoneAccess && (
           <div className="border-t border-line py-4">
             {info?.error && <div className="pb-3 text-body text-bad">{info.error}</div>}
-            {info && !info.error && !info.urls.length && <div className="pb-3 text-body text-text-3">Tailscale is not running on this computer. Mira talks to your phone over Tailscale only, which encrypts everything: install it here and on your phone (free), sign in to the same account on both, then come back.</div>}
+            {info && !info.error && !info.urls.length && <div className="pb-3"><TailscaleSteps /></div>}
             <QrCodes urls={info?.urls ?? []} big />
             <ol className="mt-4 list-decimal space-y-1 pl-5 text-body text-text-2">
               <li>Open your phone&#39;s camera and point it at a code.</li>

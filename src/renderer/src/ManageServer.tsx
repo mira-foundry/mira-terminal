@@ -1,7 +1,7 @@
 /* Manage a server : is it big enough for what you put on it ? Its disk, memory and processors measured now, how many
    agents fit at once, and the projects of this computer, each one put on the server or taken off with a switch. */
-import { useEffect, useState } from 'react'
-import { Cloud, RefreshCw, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Cloud, LoaderCircle, RefreshCw, Smartphone, X } from 'lucide-react'
 import type { ProjectInfo } from '../../preload'
 import { PrimaryButton, SecondaryButton } from './ui'
 import { QrCodes } from './WhereAgentsRun'
@@ -21,7 +21,14 @@ function Bar({ label, used, total, note }: { label: string; used: number; total:
   )
 }
 
-export function ManageServer({ server, projects, onClose, onRun }: { server: { id: string; name: string }; projects: ProjectInfo[]; onClose: () => void; onRun: (command: string, title: string) => void }) {
+// one line of the setup : done, or going on
+function Step({ done, busy, children }: { done?: boolean; busy?: boolean; children: React.ReactNode }) {
+  return <div className="flex items-center gap-2 text-text-2">{done ? <Check size={14} className="shrink-0 text-ok" /> : busy ? <LoaderCircle size={14} className="shrink-0 animate-spin text-text-3" /> : null}{children}</div>
+}
+
+/* phone : opened from the Phone page to connect a phone, it shows that part alone (the room left and the projects are the
+   server's own page) */
+export function ManageServer({ server, projects, onClose, onRun }: { server: { id: string; name: string; phone?: boolean }; projects: ProjectInfo[]; onClose: () => void; onRun: (command: string, title: string) => void }) {
   const [d, setD] = useState<Details | null>(null)
   const [local, setLocal] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState('')
@@ -31,7 +38,10 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
   const [qr, setQr] = useState<{ kind: string; url: string; qr: string; link: string; secure?: boolean }[] | null>(null)
   const [forget, setForget] = useState(false)
   const terminal = async () => { const c = await window.mira.servers.shell(server.id); if (c) { onRun(c, server.name); onClose() } }
-  const load = () => { setD(null); void window.mira.servers.details(server.id).then(setD) }
+  // where Tailscale stands on the server : read when the page opens and all along its setup, so each step shows here
+  const [ts, setTs] = useState<{ state: 'missing' | 'off' | 'login' | 'on' | 'unknown'; url?: string } | null>(null)
+  const readTs = () => void window.mira.servers.tailscale(server.id).then(setTs).catch(() => {})
+  const load = () => { readTs(); setD(null); setQr(null); void window.mira.servers.details(server.id).then(setD); void window.mira.servers.connect(server.id).then(() => window.mira.servers.qr(server.id)).then(setQr).catch(() => setQr([])) }
   useEffect(() => { load(); void window.mira.servers.localSizes().then(setLocal) }, [server.id])
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }; window.addEventListener('keydown', esc, true); return () => window.removeEventListener('keydown', esc, true) }, [onClose])
 
@@ -45,12 +55,23 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
     if (r.error || !r.command) { setSetupError(r.error ?? 'Could not prepare the setup'); return }
     onRun(r.command, `Setting up ${server.name}`); setSetup('running')
   }
+  const plain = useRef(false); plain.current = !!d?.plain
+  // followed every few seconds until the phone's link exists : the server answers first (mira-serve), Tailscale comes after
   useEffect(() => {
     if (setup !== 'running') return
     const since = Date.now()
-    const t = setInterval(() => void window.mira.servers.connect(server.id).then((r) => {
-      if (r.server) { setSetup(''); load() } else if (Date.now() - since > 15 * 60000) setSetup('late')
-    }), 4000)
+    let stuck = 0
+    const t = setInterval(() => void (async () => {
+      const r = await window.mira.servers.connect(server.id)
+      const links = r.server ? await window.mira.servers.qr(server.id).catch(() => []) : []
+      if (links.length) { setSetup(''); load(); return }
+      if (r.server && plain.current) load()
+      const now = await window.mira.servers.tailscale(server.id).catch(() => null)
+      if (now) setTs(now)
+      // Tailscale is on and the server still does not answer as set up : the setup's tab was closed or stopped before its end
+      stuck = now?.state === 'on' && !r.server ? stuck + 1 : 0
+      if (stuck >= 5 || Date.now() - since > 15 * 60000) setSetup('late')
+    })(), 4000)
     return () => clearInterval(t)
   }, [setup, server.id])
 
@@ -74,7 +95,6 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
     setBusy('')
   }
   const gitProjects = projects.filter((p) => p.git)
-  const toSend = gitProjects.filter((p) => !onServer.has(p.name)).reduce((a, p) => a + (local[p.path] ?? 0), 0)
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/50" onMouseDown={onClose}>
@@ -91,7 +111,7 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
             <>
               <p className="text-text-2">Mira opens terminals and agents on this server over SSH. Nothing is installed on it.</p>
               <div className="mt-4 text-meta font-medium text-text">Follow it from your phone</div>
-              <p className="mt-1 text-meta text-text-3">Mira installs mira-serve in the server&#39;s home folder (and Node.js if it is missing) and keeps it running after a reboot. You can then drive its agents from your phone, see how full it is, and send it your projects.</p>
+              <p className="mt-1 text-meta text-text-3">Installs mira-serve and Tailscale on the server. When its tab shows a link, open it to sign the server in.</p>
               {setup === 'running'
                 ? <p className="mt-3 text-text-2">Setting it up in a terminal tab. Answer there if it asks; this window follows by itself when it ends.</p>
                 : <div className="mt-3"><SecondaryButton onClick={() => void setUp()}>{setup === 'late' ? 'Set it up again' : 'Set it up'}</SecondaryButton></div>}
@@ -99,21 +119,49 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
               {setupError && <div className="mt-2 text-meta text-bad">{setupError}</div>}
             </>
           )}
-          {m && (
+          {!d?.plain && d && !d.error && (
+            <div className={`rounded-md border border-line p-3 ${server.phone ? '' : 'mb-4'}`}>
+              <div className="flex items-center gap-2 text-text"><Smartphone size={14} className="text-text-2" />Use it from your phone</div>
+              <div className="mt-0.5 text-meta text-text-3">Follow the agents of this server, with this computer closed</div>
+              {!qr ? <div className="mt-2 text-meta text-text-3">Looking for its link…</div>
+                : qr.length ? <div className="mt-3"><QrCodes urls={qr} server /></div>
+                : ts?.state === 'login' && ts.url ? (
+                  <div className="mt-3">
+                    <Step done>Tailscale is installed on the server</Step>
+                    <PrimaryButton className="mt-3 h-9 w-full" onClick={() => { window.open(ts.url); if (setup !== 'running') setSetup('running') }}>Sign the server in to Tailscale</PrimaryButton>
+                    <div className="mt-2 text-meta text-text-3">Opens Tailscale in your browser. Use the same account as on your phone; the link shows here right after.</div>
+                  </div>
+                ) : setup === 'running' ? (
+                  <div className="mt-3">
+                    <Step busy>{ts?.state === 'off' || ts?.state === 'on' ? 'Tailscale is installed, starting it…' : 'Installing Tailscale on the server…'}</Step>
+                    <div className="mt-2 text-meta text-text-3">It runs in a terminal tab behind this window. Nothing to do yet: the next step shows here.</div>
+                  </div>
+                ) : (
+                  <div className="mt-3">
+                    <PrimaryButton className="h-9 w-full" onClick={() => void setUp()}>{setup === 'late' ? 'Try again' : ts?.state === 'off' ? 'Sign this server in to Tailscale' : 'Install Tailscale on this server'}</PrimaryButton>
+                    <div className="mt-2 text-meta text-text-3">Your phone reaches a server through Tailscale only. You also need its app on your phone, on the same account.</div>
+                  </div>
+                )}
+              {setup === 'late' && <div className="mt-2 text-meta text-bad">The setup stopped before its end. Try again: it picks up where it was.</div>}
+              {setupError && <div className="mt-2 text-meta text-bad">{setupError}</div>}
+            </div>
+          )}
+          {m && !server.phone && (
             <>
+              <div className="mb-2 flex items-baseline gap-2"><span className="text-meta font-medium text-text">Room left</span><span className="text-meta text-text-3">How many agents it can run</span></div>
               <div className="rounded-md border border-line p-3">
                 <Bar label="Disk" used={diskUsed} total={m.diskTotal} note={`${size(diskUsed)} of ${size(m.diskTotal)}`} />
                 <Bar label="Memory" used={m.memTotal - m.memAvailable} total={m.memTotal} note={`${size(m.memTotal - m.memAvailable)} of ${size(m.memTotal)}${m.sessions ? ` · agents ${size(m.agentsMem)}` : ''}`} />
                 <Bar label="Processors" used={m.load} total={m.cpus} note={`${m.load.toFixed(1)} busy of ${m.cpus}`} />
               </div>
               {verdict && <div className={`mt-3 ${verdict.tone}`}>{verdict.text}</div>}
-              <div className="mt-1 text-meta text-text-3">{m.sessions ? `${m.sessions} session${m.sessions === 1 ? '' : 's'} running, about ${size(perAgent)} each.` : `An agent takes about ${size(perAgent)} of memory while it works.`}</div>
+              {m.sessions > 0 && <div className="mt-1 text-meta text-text-3">{m.sessions} session{m.sessions === 1 ? '' : 's'} running, about {size(perAgent)} each.</div>}
             </>
           )}
 
-          {!d?.plain && (
+          {!d?.plain && !server.phone && (
             <>
-          <div className="mt-5 flex items-center"><span className="text-meta font-medium text-text">Projects on this server</span>{toSend > 0 && m && <span className="ml-auto text-meta text-text-3">The others would take about {size(toSend)}</span>}</div>
+          <div className="mt-5 flex items-center"><span className="text-meta font-medium text-text">Projects on this server</span><span className="ml-auto text-meta text-text-3">Turn one on to work on it there</span></div>
           <div className="mt-2 overflow-hidden rounded-md border border-line">
             {gitProjects.map((p) => {
               const there = onServer.get(p.name)
@@ -136,20 +184,14 @@ export function ManageServer({ server, projects, onClose, onRun }: { server: { i
             })}
             {!gitProjects.length && <div className="p-3 text-text-3">No project with git here yet.</div>}
           </div>
-          <p className="mt-2 text-meta text-text-3">A project put on the server is cloned from its git remote in a terminal tab; installing its dependencies there takes more room. Taking it off deletes its folder on the server, not here.</p>
-
-          <div className="mt-5 text-meta font-medium text-text">Agents on this server</div>
-          <div className="mt-1 text-meta text-text-3">Open them on your phone: they keep working with this computer closed.</div>
-          <div className="mt-2">{qr ? (qr.length ? <QrCodes urls={qr} server /> : <span className="text-meta text-text-3">Tailscale is not running on this server. Install it there and on your phone, signed in to the same account: Mira reaches a phone over Tailscale only.</span>) : <SecondaryButton onClick={() => void window.mira.servers.qr(server.id).then(setQr)}>Show the link</SecondaryButton>}</div>
             </>
           )}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line p-3">
           {forget
             ? <><span className="mr-auto text-meta text-text-2">Forget this server here? It keeps running.</span><SecondaryButton onClick={() => setForget(false)}>Cancel</SecondaryButton><button onClick={() => void window.mira.servers.remove(server.id).then(onClose)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">Forget</button></>
-            : <><button onClick={() => setForget(true)} className="mr-auto h-7 rounded-sm px-2 text-body text-text-3 hover:text-bad">Remove</button><SecondaryButton onClick={() => void terminal()}>Open a terminal</SecondaryButton></>}
-          {!d?.plain && <SecondaryButton onClick={load}>Measure again</SecondaryButton>}
-          <PrimaryButton onClick={onClose}>Done</PrimaryButton>
+            : !server.phone && <><button onClick={() => setForget(true)} className="mr-auto h-7 rounded-sm px-2 text-body text-text-3 hover:text-bad">Remove</button><SecondaryButton onClick={() => void terminal()}>Open a terminal</SecondaryButton></>}
+          {server.phone && qr && !qr.length ? <SecondaryButton onClick={onClose}>Not now</SecondaryButton> : <PrimaryButton onClick={onClose}>Done</PrimaryButton>}
         </div>
       </div>
     </div>

@@ -117,7 +117,7 @@ export function App() {
   const [addServer, setAddServer] = useState<false | 'remote' | 'phone' | 'setup'>(false)
   // Switch to your phone's setup : open, and the server it starts on (one just added)
   const [phoneSetup, setPhoneSetup] = useState<false | { start?: string }>(false)
-  const [manage, setManage] = useState<{ id: string; name: string } | null>(null)
+  const [manage, setManage] = useState<{ id: string; name: string; phone?: boolean } | null>(null)
   // Settings › Phone & servers opens these windows too
   useEffect(() => {
     const add = () => setAddServer('phone')
@@ -333,6 +333,20 @@ export function App() {
     setSettingsOpen(false); setPage(null); setPicked(null); setCurrent(null)
     addTerm({ title, run: command, remote: { server: id, job: true } }, undefined, null)
     focusTerm()
+  }
+  /* a server added for the phone is set up at once, nothing to click : Node.js, mira-serve and Tailscale, in a terminal
+     tab where the steps show (and the link that signs the server in to Tailscale). Mira looks every few seconds whether
+     it ended, then says so */
+  const setUpServer = async (s: { id: string; name: string }) => {
+    const r = await window.mira.servers.install(s.id)
+    if (r.error || !r.command) { setManage({ id: s.id, name: s.name }); return }
+    runOnServer(s.id, r.command, `Setting up ${s.name}`)
+    say(`Setting up ${s.name}: open the Tailscale link when it shows`, 8000)
+    const since = Date.now()
+    const t = window.setInterval(() => void window.mira.servers.connect(s.id).then((c) => {
+      if (c.server) { clearInterval(t); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); say(`${s.name} is ready: its link is in Phone`, 8000) }
+      else if (Date.now() - since > 20 * 60000) clearInterval(t)
+    }), 5000)
   }
   const select = (key: number) => { setForceHome(false); setLay((l) => L.selectTab(l, key)); showBlock(key); focusTerm() }
   // the map lives in the right panel ; it moves into a pane only when asked from a pane's + menu
@@ -1173,7 +1187,7 @@ export function App() {
       {manage && <ManageServer server={manage} projects={projects} onClose={() => { setManage(null); window.dispatchEvent(new Event('mira-servers-changed')) }} onRun={(command, title) => runOnServer(manage.id, command, title)} />}
       {/* a server just added shows open in the sidebar, with a terminal on it : its own space, outside the local projects */}
       {/* from Remote projects : it shows there with a terminal on it ; for the phone : its Manage window, to set it up */}
-      {addServer && <AddServer remote={addServer === 'remote'} onClose={() => setAddServer(false)} onAdded={(s) => { const from = addServer; setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); if (from === 'remote') void openOnServer(s); else if (from === 'setup') setPhoneSetup({ start: s.id }); else setManage({ id: s.id, name: s.name }) }} />}
+      {addServer && <AddServer remote={addServer === 'remote'} onClose={() => setAddServer(false)} onAdded={(s) => { const from = addServer; setAddServer(false); setSettingsOpen(false); window.dispatchEvent(new CustomEvent('mira-servers-changed', { detail: s.id })); if (from === 'remote') void openOnServer(s); else if (from === 'setup') setPhoneSetup({ start: s.id }); else void setUpServer(s) }} />}
       {phoneSetup && !addServer && <PhoneSetup start={phoneSetup.start} onClose={() => { setPhoneSetup(false); window.dispatchEvent(new Event('mira-servers-changed')) }} onAddServer={() => setAddServer('setup')} onRun={(id, command, title) => runOnServer(id, command, title)} />}
       {updateAsk && update && (() => {
         const working = tabs.filter((t) => t.status === 'working').length

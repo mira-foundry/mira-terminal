@@ -1,7 +1,7 @@
 /* Add a server : one field, the address the provider gave (or its whole ssh command). Mira tries it at once. A key
    that already opens it : it is added. If the server asks a password, it is typed here, once : Mira uses it to add this
    computer's SSH key to the server, and keeps nothing. What cannot work is said as it is (no such address, a closed
-   port, a wrong password, keys only). Following the server from a phone (mira-serve) is set up later, from Manage. */
+   port, a wrong password, keys only). Added for the phone, it is then set up at once (App.tsx, setUpServer). */
 import { useEffect, useState } from 'react'
 import { Cloud, X } from 'lucide-react'
 import { PrimaryButton, SecondaryButton } from './ui'
@@ -55,6 +55,7 @@ export function AddServer({ remote, onClose, onAdded }: { remote?: boolean; onCl
           ) : (
             <>
               <p>The address your provider gave you for the server. For a RunPod pod, paste the SSH command of its Connect tab (ssh …@ssh.runpod.io): Mira follows the pod when it starts again.</p>
+              {!remote && <p className="mt-2 text-meta text-text-3">Once connected, Mira sets it up by itself in a terminal tab: Node.js, mira-serve and Tailscale, which your phone goes through. Open the Tailscale link it shows to sign the server in, with the same account as on your phone.</p>}
               <input autoFocus value={address} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void connect()} placeholder="203.0.113.7" spellCheck={false} aria-label="Server address" className={`mt-3 font-mono ${field}`} />
               {who && (
                 <>
